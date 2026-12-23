@@ -5,8 +5,8 @@ import { h, icon } from "./dom.ts";
 import { itemElement, type Load } from "./items.ts";
 import { clock, count, day, duration, noteText, sectionName, t } from "./text.ts";
 
-const note = (text: string) => h("p", { class: "section-note" }, text);
-const link = (text: string, run: () => Promise<void>) => {
+const note = (text: string | (() => string)) => h("p", { class: "section-note" }, text);
+const link = (text: () => string, run: () => Promise<void>) => {
   const button = h("button", { class: "link", type: "button" }, text);
   button.addEventListener("click", () => {
     button.disabled = true;
@@ -16,15 +16,15 @@ const link = (text: string, run: () => Promise<void>) => {
 };
 
 export function stats(row: RequestRow) {
-  const values: [string, string][] = [];
-  if (row.input !== undefined) values.push([t("input"), count(row.input)]);
-  if (row.cacheRead !== undefined) values.push([t("cacheRead"), count(row.cacheRead)]);
-  if (row.cacheWrite) values.push([t("cacheWrite"), count(row.cacheWrite)]);
-  if (row.output !== undefined) values.push([t("output"), count(row.output)]);
-  if (row.ms !== undefined) values.push([t("took"), (row.approximate ? t("about") : "") + duration(row.ms)]);
+  const values: [() => string, () => string][] = [];
+  if (row.input !== undefined) values.push([() => t("input"), () => count(row.input!)]);
+  if (row.cacheRead !== undefined) values.push([() => t("cacheRead"), () => count(row.cacheRead!)]);
+  if (row.cacheWrite) values.push([() => t("cacheWrite"), () => count(row.cacheWrite!)]);
+  if (row.output !== undefined) values.push([() => t("output"), () => count(row.output!)]);
+  if (row.ms !== undefined) values.push([() => t("took"), () => (row.approximate ? t("about") : "") + duration(row.ms!)]);
   return h("dl", { class: "stats" }, ...values.map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value))),
-    row.input === undefined && h("div", {}, h("dt", {}, t("noTokens"))),
-    row.calls !== undefined && h("div", {}, h("dt", {}, `${row.calls} ${t("calls")}`)));
+    row.input === undefined && h("div", {}, h("dt", {}, () => t("noTokens"))),
+    row.calls !== undefined && h("div", {}, h("dt", {}, () => `${row.calls} ${t("calls")}`)));
 }
 
 const text = (key: string, section: Section, index: number): Load => from => ask({ type: "text", key, section, index, from }, "text");
@@ -33,8 +33,8 @@ function sectionElement(key: string, first: SectionPage, opened: Set<Section>) {
   const { name, notes, total } = first;
   const absent = !total && notes.includes("absent");
   const head = h("button", { class: "section-head", type: "button", "aria-expanded": absent ? undefined : String(opened.has(name)), disabled: absent ? "" : undefined },
-    absent ? h("span", { class: "indent" }) : icon("chevron"), h("span", { class: "section-name" }, sectionName(name)),
-    h("span", { class: "section-count" }, absent ? noteText("absent") : total ? count(total) : ""));
+    absent ? h("span", { class: "indent" }) : icon("chevron"), h("span", { class: "section-name" }, () => sectionName(name)),
+    h("span", { class: "section-count" }, () => absent ? noteText("absent") : total ? count(total) : ""));
   const items = h("div", { class: "items" });
   const body = h("div", { class: "section-body", hidden: opened.has(name) ? undefined : "" });
   const render = (page: SectionPage) => page.items.map((item, index) => itemElement(item, text(key, name, page.from + index)));
@@ -43,11 +43,11 @@ function sectionElement(key: string, first: SectionPage, opened: Set<Section>) {
   let filled = false;
   function fill() {
     filled = true;
-    for (const each of notes) if (each !== "absent") body.append(note(noteText(each)));
+    for (const each of notes) if (each !== "absent") body.append(note(() => noteText(each)));
     let start = first.from;
     let end = first.from + first.items.length;
     items.append(...render(first));
-    const earlier = link(t("previous"), async () => {
+    const earlier = link(() => t("previous"), async () => {
       const size = Math.min(100, start);
       const page = await load(start - size);
       items.prepend(...render({ ...page, items: page.items.slice(0, size) }));
@@ -55,7 +55,7 @@ function sectionElement(key: string, first: SectionPage, opened: Set<Section>) {
       earlier.disabled = false;
       earlier.hidden = !start;
     });
-    const later = link(t("next"), async () => {
+    const later = link(() => t("next"), async () => {
       const page = await load(end);
       items.append(...render(page));
       end += page.items.length;
@@ -85,7 +85,7 @@ export class Detail {
 
   clear() {
     this.version++;
-    this.element.replaceChildren(h("div", { class: "note" }, t("pick")));
+    this.element.replaceChildren(h("div", { class: "note" }, () => t("pick")));
   }
 
   async show(row: RequestRow) {
@@ -100,8 +100,8 @@ export class Detail {
     if (version !== this.version) return;
     const sections = h("div", {}, ...detail.sections.map(section => sectionElement(row.key, section, this.opened)));
     const results = h("div", { class: "results", hidden: "" });
-    const input = h("input", { type: "text", placeholder: t("search"), "aria-label": t("search"), spellcheck: "false" });
-    const clear = h("button", { class: "button", type: "button", "aria-label": t("close"), hidden: "" }, icon("clear"));
+    const input = h("input", { type: "text", placeholder: () => t("search"), "aria-label": () => t("search"), spellcheck: "false" });
+    const clear = h("button", { class: "button", type: "button", "aria-label": () => t("close"), hidden: "" }, icon("clear"));
     let timer = 0;
     let latest = 0;
     const search = async () => {
@@ -111,14 +111,14 @@ export class Detail {
       results.hidden = !query;
       sections.hidden = !!query;
       if (!query) return results.replaceChildren();
-      results.replaceChildren(note(t("searching")));
+      results.replaceChildren(note(() => t("searching")));
       try {
         const { matches, more } = await ask({ type: "search", key: row.key, query }, "found");
         if (mine !== latest) return;
         results.replaceChildren(...matches.map(({ section, index, item, snippet }) =>
-          h("div", { class: "match" }, h("div", { class: "match-section" }, sectionName(section)),
+          h("div", { class: "match" }, h("div", { class: "match-section" }, () => sectionName(section)),
             itemElement(item, text(row.key, section, index), { query, snippet }))),
-        ...(matches.length ? [] : [note(t("noMatches"))]), ...(more ? [note(t("moreMatches"))] : []));
+        ...(matches.length ? [] : [note(() => t("noMatches"))]), ...(more ? [note(() => t("moreMatches"))] : []));
       } catch (error) {
         if (mine === latest) results.replaceChildren(note((error as Error).message));
       }
@@ -147,11 +147,11 @@ export class Detail {
       more.disabled = false;
       more.hidden = end >= page.total;
     };
-    const more = link(t("next"), load);
+    const more = link(() => t("next"), load);
     this.element.append(more);
     await load().catch(error => this.element.replaceChildren(note((error as Error).message)));
   }
 }
 
-export const title = (row: RequestRow) => h("div", { class: "title" }, h("span", { class: "name" }, row.model ?? t("unknownModel")),
-  h("span", { class: "when" }, row.at === undefined ? t("noTime") : `${day(row.at)} ${clock(row.at)}`));
+export const title = (row: RequestRow) => h("div", { class: "title" }, h("span", { class: "name" }, () => row.model ?? t("unknownModel")),
+  h("span", { class: "when" }, () => row.at === undefined ? t("noTime") : `${day(row.at)} ${clock(row.at)}`));

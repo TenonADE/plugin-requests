@@ -1,10 +1,33 @@
 // 建元素的小工具和图标。
-type Child = Node | string | false | undefined;
+type Text = string | (() => string);
+type Child = Node | Text | false | undefined;
 
-export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attributes: Record<string, string | undefined> = {}, ...children: Child[]) {
+/** 用函数给出的文字。切换语言时原地重写，不重建元素，展开、查找和滚动位置都不变。 */
+const texts = new WeakMap<Node, (() => void)[]>();
+
+function live(node: Node, write: () => void) {
+  write();
+  texts.set(node, [...texts.get(node) ?? [], write]);
+}
+
+export function translate() {
+  const walker = document.createTreeWalker(document.body);
+  for (let node: Node | null = walker.currentNode; node; node = walker.nextNode()) texts.get(node)?.forEach(write => write());
+}
+
+function textNode(text: () => string) {
+  const node = document.createTextNode("");
+  live(node, () => { node.data = text(); });
+  return node;
+}
+
+export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attributes: Record<string, Text | undefined> = {}, ...children: Child[]) {
   const element = document.createElement(tag);
-  for (const [name, value] of Object.entries(attributes)) if (value !== undefined) element.setAttribute(name, value);
-  element.append(...children.filter(child => child !== undefined && child !== false));
+  for (const [name, value] of Object.entries(attributes)) {
+    if (typeof value === "function") live(element, () => element.setAttribute(name, value()));
+    else if (value !== undefined) element.setAttribute(name, value);
+  }
+  element.append(...children.filter(child => child !== undefined && child !== false).map(child => typeof child === "function" ? textNode(child) : child));
   return element;
 }
 

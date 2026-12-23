@@ -19,7 +19,7 @@ async function whole(load: Load) {
 }
 
 export function copyButton(load: Load) {
-  const button = h("button", { class: "button", type: "button", title: t("copy"), "aria-label": t("copy") }, icon("copy"));
+  const button = h("button", { class: "button", type: "button", title: () => t("copy"), "aria-label": () => t("copy") }, icon("copy"));
   button.addEventListener("click", async () => {
     // 先把 Promise 交给剪贴板，读取较慢时也不会失去这次点击的授权。
     const blob = whole(load).then(text => new Blob([text], { type: "text/plain" }));
@@ -46,17 +46,16 @@ function highlight(target: HTMLElement, query: string) {
 export function itemElement(item: ItemRow, load: Load, options: { query?: string; open?: boolean; snippet?: string } = {}) {
   const { kind, name, preview, size } = item;
   const closed = kind === "missing" || kind === "image" || !size;
-  const head = h("button", { class: "item-head", type: "button", "aria-expanded": closed ? undefined : "false", disabled: closed ? "" : undefined },
-    closed ? h("span", { class: "indent" }) : icon("chevron"), h("span", { class: "kind kind-" + kind }, kindName(kind)),
+  const head = h("button", { class: "item-head", type: "button", "aria-expanded": closed ? undefined : "false", disabled: closed ? "" : undefined, title: size ? () => `${count(size)} ${t("chars")}` : undefined },
+    closed ? h("span", { class: "indent" }) : icon("chevron"), h("span", { class: "kind kind-" + kind }, () => kindName(kind)),
     name && h("span", { class: "item-name" }, name), h("span", { class: "preview" }, options.snippet ?? preview),
     size > 0 && h("span", { class: "size" }, count(size)));
-  head.title = size ? `${count(size)} ${t("chars")}` : "";
   const element = h("div", { class: "item" }, head);
   let body: HTMLElement | undefined;
 
   async function expand() {
     const text = h("pre", {}, t("loading"));
-    const more = h("button", { class: "link", type: "button", hidden: "" }, t("more"));
+    const more = h("button", { class: "link", type: "button", hidden: "" }, () => t("more"));
     body = h("div", { class: "item-body" }, h("div", { class: "item-tools" }, copyButton(load)), text, more);
     element.append(body);
     let loaded = "";

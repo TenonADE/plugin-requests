@@ -3,17 +3,17 @@ import type {} from "@tenonade/protocol/panel";
 import type { RequestRow, ToPage } from "../messages.ts";
 import { receive, send } from "./channel.ts";
 import { Detail, title } from "./detail.ts";
-import { h, icon } from "./dom.ts";
+import { h, icon, translate } from "./dom.ts";
 import { clock, count, day, duration, harnessNames, t, tokens } from "./text.ts";
 
 type List = Extract<ToPage, { type: "list" }>;
 
 const panel = window.tenonPanel;
 const PAGE = 100;
-const list = h("div", { class: "list", role: "listbox" });
+const list = h("div", { class: "list", role: "listbox", "aria-label": () => t("requests") });
 const foot = h("div", { class: "foot" });
 const heading = h("div", { class: "heading" });
-const back = h("button", { class: "button back", type: "button" }, icon("back"));
+const back = h("button", { class: "button back", type: "button", title: () => t("back"), "aria-label": () => t("back") }, icon("back"));
 const detail = new Detail();
 const rows = new Map<string, HTMLElement>();
 let current: List | undefined;
@@ -70,15 +70,12 @@ function select(key: string) {
 function raw(source: number, file: number, name: string) {
   selected = undefined;
   for (const element of rows.values()) element.setAttribute("aria-selected", "false");
-  heading.replaceChildren(h("div", { class: "title" }, h("span", { class: "name" }, t("rawRecords")), h("span", { class: "when" }, name)));
+  heading.replaceChildren(h("div", { class: "title" }, h("span", { class: "name" }, () => t("rawRecords")), h("span", { class: "when" }, name)));
   show("detail");
   void detail.raw(source, file);
 }
 
 function render() {
-  back.title = t("back");
-  back.setAttribute("aria-label", t("back"));
-  list.setAttribute("aria-label", t("requests"));
   rows.clear();
   if (status === "remote") {
     document.body.dataset.empty = "";
@@ -109,7 +106,9 @@ function render() {
     if (!sources.length) elements.push(remoteRuns ? message(t("remote"), t("remoteDesc")) : message(t("empty"), t("emptyDesc")));
     else elements.push(files.length ? message(files.some(({ lines }) => lines) ? t("unreadable") : t("empty")) : message(t("noFile"), t("noFileDesc")));
   }
+  const { scrollTop } = list;
   list.replaceChildren(...elements);
+  list.scrollTop = scrollTop;
 
   if (total) document.body.removeAttribute("data-empty");
   else document.body.dataset.empty = "";
@@ -142,9 +141,7 @@ panel.onMessage(payload => {
   if (message.type !== "list") return receive(message);
   status = undefined;
   current = message;
-  const { scrollTop } = list;
   render();
-  list.scrollTop = scrollTop;
   const row = message.rows.find(row => row.key === selected);
   if (row && !shown) select(row.key);
   else if (row && shown !== JSON.stringify(row)) {
@@ -153,15 +150,13 @@ panel.onMessage(payload => {
   }
 });
 
-panel.onEnvironment(() => {
+let { locale } = panel.environment;
+panel.onEnvironment(environment => {
+  // 深浅和主题由 CSS 处理。
+  if (environment.locale === locale) return;
+  ({ locale } = environment);
   render();
-  if (selected) select(selected);
-  else {
-    // 原始记录不分语言，回到列表重新选。
-    heading.replaceChildren();
-    detail.clear();
-    show("list");
-  }
+  translate();
 });
 
 show("list");
