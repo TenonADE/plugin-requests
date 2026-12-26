@@ -46,7 +46,7 @@ pnpm install
 pnpm lint && pnpm typecheck && pnpm test && pnpm build
 ```
 
-构建结果在 `package/`，随 daemon 发行。端到端测试使用同级已构建的 desktop，以及用 `pnpm build:bundled` 构建的 daemon。它在临时目录里运行，记录都是自编的，截图写到 `/tmp/tn-w2-usage-plugins/`：
+构建结果在 `package/`，随 daemon 发行。端到端测试使用同级已构建的 desktop，以及用 `pnpm build:bundled` 构建的 daemon。它在临时目录里运行，记录都是自编的，截图写到系统临时目录下的 `tn-w2-usage-plugins/`。并行跑多份测试时，给每份设置不同的 `TMPDIR`。
 
 ```sh
 pnpm e2e
