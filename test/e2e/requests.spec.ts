@@ -9,7 +9,7 @@ const rows = (page: Page) => web(page).getByRole("option");
 const section = (page: Page, name: string) => web(page).locator(`[data-section=${name}]`);
 const overflow = (page: Page) => web(page).locator("html").evaluate(element => element.scrollWidth - element.clientWidth);
 
-test("五种助手的请求都能打开，没有的内容写明没有，宽窄、深浅和英文界面", async () => {
+test("五种 Agent 的请求都能打开，没有的内容写明没有，宽窄、深浅和英文界面", async () => {
   await run(home => { for (const write of [claude, codex, pi, agy, grok]) write(home); },
     { claude: CLAUDE, codex: CODEX, pi: PI, agy: AGY, grok: GROK }, async page => {
       const task = (name: string) => page.getByRole("navigation").getByText(name, { exact: true });
@@ -65,7 +65,7 @@ test("五种助手的请求都能打开，没有的内容写明没有，宽窄�
 
       await task("agy").click();
       // 切回来时还停在刚才看的请求上。
-      await expect(section(page, "system")).toContainText("这个助手的记录里没有");
+      await expect(section(page, "system")).toContainText("这个 Agent 的记录里没有");
       await side(page).getByRole("button", { name: "最大化" }).click();
       await page.evaluate(() => window.tenon!.setTheme({ appearance: "dark" }));
       await expect(web(page).locator("html")).toHaveAttribute("data-appearance", "dark");

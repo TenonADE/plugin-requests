@@ -39,7 +39,7 @@ export class Panel {
   constructor(host: Host, context: PluginContext) {
     this.host = host;
     this.sessionId = context.sessionId!;
-    // 助手在别的电脑上运行的任务没有目录，记录也在那台电脑上。
+    // Agent 在别的电脑上运行的任务没有目录，记录也在那台电脑上。
     if (context.cwd) void this.poll(0);
     else void host.push({ type: "remote" }).catch(() => {});
   }
@@ -62,7 +62,7 @@ export class Panel {
     if (!this.closed) this.timer = setTimeout(() => void this.poll(count + 1), POLL_MS);
   }
 
-  /** 任务可能换过助手或更换过上下文，用过的原生会话都要列出。 */
+  /** 任务可能换过 Agent 或更换过上下文，用过的原生会话都要列出。 */
   private async find() {
     const runs: { runtimeId: string; nativeSessionId?: string; child?: boolean }[] = [];
     // 对话很长时快照会超过帧上限，这时只靠用量记录里的原生会话 ID。
@@ -79,7 +79,7 @@ export class Panel {
       cursor = page.nextCursor;
     } while (cursor);
     for (const { runtimeId, nativeSessionId, child } of runs) {
-      // Runtime ID 由设备、助手和账号三段组成。
+      // Runtime ID 由设备、Agent 和账号三段组成。
       const harness = decodeURIComponent(runtimeId.split(":")[1] ?? "");
       if (!nativeSessionId || !HARNESSES.includes(harness)) continue;
       const key = harness + ":" + nativeSessionId;

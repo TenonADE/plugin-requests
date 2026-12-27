@@ -2,9 +2,9 @@
 import type { Harness, Kind, Note, Section } from "../messages.ts";
 
 const zh = {
-  requests: "请求列表", reading: "正在读取记录…", empty: "这个对话还没有请求", emptyDesc: "助手开始回复后，每次请求会出现在这里。",
-  noFile: "没有找到记录", noFileDesc: "助手自己的记录可能已被清理，或还没有写入。",
-  remote: "请在另一台电脑上查看", remoteDesc: "这个对话的助手在另一台电脑上运行，请求记录也保存在那里。",
+  requests: "请求列表", reading: "正在读取记录…", empty: "这个对话还没有请求", emptyDesc: "Agent 开始回复后，每次请求会出现在这里。",
+  noFile: "没有找到记录", noFileDesc: "Agent 自己的记录可能已被清理，或还没有写入。",
+  remote: "请在另一台电脑上查看", remoteDesc: "这个对话的 Agent 在另一台电脑上运行，请求记录也保存在那里。",
   someRemote: "有一部分在另一台电脑上运行，请到那台电脑查看。", unreadable: "没有认出这份记录里的请求，可以直接看原始记录。",
   older: "显示更早的请求", pick: "选择一次请求查看内容", back: "返回列表", close: "清除",
   rawRecords: "原始记录", badLines: "行无法解析", lines: "行", previous: "显示前面的内容", next: "显示后面的内容",
@@ -15,9 +15,9 @@ const zh = {
   noTokens: "没有记录 token",
 };
 const en: Record<keyof typeof zh, string> = {
-  requests: "Requests", reading: "Reading records…", empty: "No requests in this chat yet", emptyDesc: "Each request will appear here once the assistant starts replying.",
-  noFile: "No records found", noFileDesc: "The assistant's own records may have been cleaned up, or not written yet.",
-  remote: "View this on the other computer", remoteDesc: "This chat's assistant runs on another computer, and its request records are kept there.",
+  requests: "Requests", reading: "Reading records…", empty: "No requests in this chat yet", emptyDesc: "Each request will appear here once the agent starts replying.",
+  noFile: "No records found", noFileDesc: "The agent's own records may have been cleaned up, or not written yet.",
+  remote: "View this on the other computer", remoteDesc: "This chat's agent runs on another computer, and its request records are kept there.",
   someRemote: "Part of this chat ran on another computer. View those requests there.", unreadable: "No requests were recognized in these records. You can read the raw records instead.",
   older: "Show earlier requests", pick: "Select a request to see what was sent", back: "Back to list", close: "Clear",
   rawRecords: "Raw records", badLines: "lines couldn't be read", lines: "lines", previous: "Show what comes before", next: "Show what comes after",
@@ -40,15 +40,15 @@ const kinds: Record<"zh" | "en", Record<Kind, string>> = {
 };
 const notes: Record<"zh" | "en", Record<Note, string>> = {
   zh: {
-    absent: "这个助手的记录里没有", inferred: "记录没有逐次写明发送了哪些消息。下面是对话记录里在它之前的内容，实际发送的可能不同。",
+    absent: "这个 Agent 的记录里没有", inferred: "记录没有逐次写明发送了哪些消息。下面是对话记录里在它之前的内容，实际发送的可能不同。",
     placeholders: "发送时有少数位置换成了占位标记，这里显示原文。", otherModel: "这份系统提示是对话开始时为另一个模型保存的，实际发送的可能不同。",
-    encrypted: "部分思考只有加密内容，无法显示。", noReply: "没有记录到回复", turnTotal: "这个助手只记录整轮的 token 合计，显示在每轮的最后一次请求上。",
+    encrypted: "部分思考只有加密内容，无法显示。", noReply: "没有记录到回复", turnTotal: "这个 Agent 只记录整轮的 token 合计，显示在每轮的最后一次请求上。",
     range: "压缩时会带上当时的对话，记录里只写了范围，没有逐条列出。下面是额外附上的内容。",
   },
   en: {
-    absent: "Not in this assistant's records", inferred: "The records don't list which messages each request sent. This is the conversation recorded before it, and what was sent may differ.",
+    absent: "Not in this agent's records", inferred: "The records don't list which messages each request sent. This is the conversation recorded before it, and what was sent may differ.",
     placeholders: "A few places were replaced with placeholders when sent. The original text is shown here.", otherModel: "This system prompt was saved for a different model when the chat started. What was sent may differ.",
-    encrypted: "Some thinking is only stored encrypted and can't be shown.", noReply: "No reply was recorded", turnTotal: "This assistant only records token totals per turn. They are shown on the last request of each turn.",
+    encrypted: "Some thinking is only stored encrypted and can't be shown.", noReply: "No reply was recorded", turnTotal: "This agent only records token totals per turn. They are shown on the last request of each turn.",
     range: "Compaction sends the conversation so far. The records only give its range, not each message. Below is what was added to it.",
   },
 };
