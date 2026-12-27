@@ -47,7 +47,7 @@ test("Claude：按请求清单还原，没有另存的消息用摘要对上，�
     { key: "c1", state: "done", output: 20, ms: 2000, subagent: true, compact: true },
   ]);
   assert.deepEqual([rows[0]!.input, rows[0]!.cacheRead, rows[0]!.cacheWrite], [2, 10, 5]);
-  assert.deepEqual(await read(0, "system"), ["你是助手"]);
+  assert.deepEqual(await read(0, "system"), ["你是 Agent"]);
   assert.equal(source.entries[0]!.parts().tools.items[0]!.name, "Read");
   assert.deepEqual(await read(0, "history"), ["看看 README"]);
   assert.deepEqual(await read(0, "output"), ["先读文件", JSON.stringify({ file_path: "README.md" }, null, 2)]);
@@ -223,7 +223,7 @@ test("面板：合并快照和用量记录里的会话，按时间列出，能�
   await stop();
 });
 
-test("面板：助手在另一台电脑上时只提示，不去找本机记录", async () => {
+test("面板：Agent 在另一台电脑上时只提示，不去找本机记录", async () => {
   const { next, stop } = start({ context: {}, request: () => assert.fail("不应查询") });
   await next("remote");
   await stop();

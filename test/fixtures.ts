@@ -32,7 +32,7 @@ export function claude(home: string) {
     ({ type: "api-request", id, timestamp: at(second), shapeHash: "shape", params: { model: "claude-demo", max_tokens: 100 }, ...fields });
   put(home, `.claude/projects/-work/${CLAUDE}.jsonl`, lines(
     { type: "user", uuid: "u1", message: { role: "user", content: "看看 README" } },
-    { type: "api-request-shape", shapeHash: "shape", shape: { system: [{ type: "text", text: "你是助手" }], tools: [{ name: "Read", description: "读文件" }] } },
+    { type: "api-request-shape", shapeHash: "shape", shape: { system: [{ type: "text", text: "你是 Agent" }], tools: [{ name: "Read", description: "读文件" }] } },
     { type: "api-request-blob", hash: digest(first), message: first },
     request("r1", 0, { keep: 0, tail: [digest(first)] }),
     assistant("a1", 1, "m1", "r1", thinking, 1),
