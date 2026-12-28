@@ -11,7 +11,7 @@ const zh = {
   search: "在这次请求里查找", searching: "正在查找…", noMatches: "没有找到", moreMatches: "只显示前 200 处",
   copy: "复制", copied: "已复制", more: "继续显示", loading: "正在读取…", failed: "读取失败，请再试一次", disconnected: "连接已断开",
   input: "输入", cacheRead: "缓存命中", cacheWrite: "写入缓存", output: "输出", took: "耗时", about: "约 ", unknownModel: "未知模型",
-  subagent: "子任务", compact: "压缩上下文", stateFailed: "未完成", stateOpen: "还没有回复", calls: "次合计", noTime: "没有记录时间", chars: "字",
+  subagent: "子 Agent", compact: "压缩上下文", stateFailed: "未完成", stateOpen: "还没有回复", calls: "次合计", noTime: "没有记录时间", chars: "字",
   noTokens: "没有记录 token",
 };
 const en: Record<keyof typeof zh, string> = {
@@ -24,7 +24,7 @@ const en: Record<keyof typeof zh, string> = {
   search: "Find in this request", searching: "Searching…", noMatches: "No matches", moreMatches: "Showing the first 200 matches",
   copy: "Copy", copied: "Copied", more: "Show more", loading: "Loading…", failed: "Couldn't read this. Please try again", disconnected: "Disconnected",
   input: "Input", cacheRead: "Cache read", cacheWrite: "Cache write", output: "Output", took: "Time", about: "about ", unknownModel: "Unknown model",
-  subagent: "Subtask", compact: "Context compaction", stateFailed: "Not finished", stateOpen: "No reply yet", calls: "requests in total", noTime: "No time recorded", chars: "chars",
+  subagent: "Subagent", compact: "Context compaction", stateFailed: "Not finished", stateOpen: "No reply yet", calls: "requests in total", noTime: "No time recorded", chars: "chars",
   noTokens: "No tokens recorded",
 };
 
