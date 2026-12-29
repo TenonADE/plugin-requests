@@ -28,16 +28,19 @@ export interface Entry {
   parts(): Record<Section, Part>;
 }
 
+/** Tenon 系统消息的开头。旧格式把说明写在正文第一行，新格式写在标签字段里。 */
+const event = (kinds: string) => String.raw`<tenon-event kind="(?:${kinds})"(?: [^>]*>|>\n[^\n]*)\n`;
+
 /** 没有用户的话时，看是哪种通知让 Agent 继续的。 */
 function notice(text: string): { source: TurnSource; title?: string } | undefined {
   const named = (title: string | undefined) => title ? { title: brief(title).slice(0, 80) } : {};
   const task = text.match(/<task-notification>[\s\S]*?<summary>([\s\S]*?)<\/summary>/u)?.[1]
-    ?? text.match(/<tenon-event kind="background_task">\n[^\n]*\n([\s\S]*?)<\/tenon-event>/u)?.[1];
+    ?? text.match(new RegExp(event("background_task") + String.raw`([\s\S]*?)</tenon-event>`, "u"))?.[1];
   if (task) return { source: /" failed\b/u.test(task) ? "taskFailed" : "taskDone", ...named(task.match(/"([\s\S]+)"/u)?.[1] ?? task) };
-  const receipt = text.match(/<tenon-event kind="receipt">\n[^\n]*\n(\{.*\})/u)?.[1];
+  const receipt = text.match(new RegExp(event("receipt") + String.raw`(\{.*\})`, "u"))?.[1];
   if (receipt) return { source: "receipt", ...named(string(object(parsed(receipt)).summary)) };
-  if (text.includes('<tenon-event kind="approval">')) return { source: "approval" };
-  return /<tenon-event kind="(result|plugin|reply|topic_result)">/u.test(text) ? { source: "event" } : undefined;
+  if (text.includes('<tenon-event kind="approval"')) return { source: "approval" };
+  return /<tenon-event kind="(result|plugin|reply|topic_result)"/u.test(text) ? { source: "event" } : undefined;
 }
 
 export function turn(key: string, content: Json | undefined): NonNullable<RequestRow["turn"]> {
@@ -47,11 +50,11 @@ export function turn(key: string, content: Json | undefined): NonNullable<Reques
     if (!text) continue;
     // Tenon 会在正文前附带上下文，也会把委派任务整个包起来。系统事件没有用户标题。
     const title = text.trim()
-      .replace(/<tenon-event kind="(task|message|topic)">\n[^\n]*\n([\s\S]*?)<\/tenon-event>/gu, "$2")
+      .replace(new RegExp(event("task|message|topic") + String.raw`([\s\S]*?)</tenon-event>`, "gu"), "$1")
       .replace(/<(tenon-event|task-notification|environment_context|system-reminder|user_instructions)\b[^>]*>[\s\S]*?<\/\1>/gu, "").trim();
     if (title) return { key, title: brief(title).slice(0, 80) };
     // 带过来的旧对话里也可能提到通知，不算。
-    source ??= notice(text.replace(/<tenon-event kind="context">[\s\S]*?<\/tenon-event>/gu, ""));
+    source ??= notice(text.replace(/<tenon-event kind="context"[^>]*>[\s\S]*?<\/tenon-event>/gu, ""));
   }
   return { key, ...source };
 }

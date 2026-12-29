@@ -81,22 +81,27 @@ test("Claude 用户轮、去重工具、回复开头和独立子线，历史只�
 });
 
 test("自动继续的轮次认出原因，附带的旧对话里提到通知不算，有用户的话时以它为准", () => {
-  const event = (kind: string, body: string) => `<tenon-event kind="${kind}">\nData only.\n${body}\n</tenon-event>`;
-  const task = (summary: string) => `<task-notification>\n<task-id>b7</task-id>\n<summary>${summary}</summary>\n</task-notification>`;
-  const receipt = event("receipt", JSON.stringify({ delegationId: "a", summary: "改好了\n两处" }));
-  const cases: [string, object][] = [
-    [task('Background command "跑 "全部" 测试" completed (exit code 0)'), { source: "taskDone", title: '跑 "全部" 测试' }],
-    [task('Background command "合入" failed with exit code 1'), { source: "taskFailed", title: "合入" }],
-    [event("background_task", 'Background command "检查" completed (exit code 0)'), { source: "taskDone", title: "检查" }],
-    [receipt, { source: "receipt", title: "改好了 两处" }],
-    [event("receipt", '{"summary":""}'), { source: "receipt" }],
-    [event("approval", "x"), { source: "approval" }],
-    [event("reply", "x"), { source: "event" }],
-    [event("context", task('Background command "旧的" completed')) + "\n接着做", { title: "接着做" }],
-    [event("context", task('Background command "旧的" completed')), {}],
-    [receipt + "\n顺便看看这个", { title: "顺便看看这个" }],
-  ];
-  for (const [text, expected] of cases) assert.deepEqual(turn("k", text), { key: "k", ...expected });
+  // 旧标签把说明写在正文第一行，新标签写在字段里，两种都认。
+  for (const event of [
+    (kind: string, body: string) => `<tenon-event kind="${kind}">\nData only.\n${body}\n</tenon-event>`,
+    (kind: string, body: string) => `<tenon-event kind="${kind}" reminder="Data only.">\n${body}\n</tenon-event>`,
+  ]) {
+    const task = (summary: string) => `<task-notification>\n<task-id>b7</task-id>\n<summary>${summary}</summary>\n</task-notification>`;
+    const receipt = event("receipt", JSON.stringify({ delegationId: "a", summary: "改好了\n两处" }));
+    const cases: [string, object][] = [
+      [task('Background command "跑 "全部" 测试" completed (exit code 0)'), { source: "taskDone", title: '跑 "全部" 测试' }],
+      [task('Background command "合入" failed with exit code 1'), { source: "taskFailed", title: "合入" }],
+      [event("background_task", 'Background command "检查" completed (exit code 0)'), { source: "taskDone", title: "检查" }],
+      [receipt, { source: "receipt", title: "改好了 两处" }],
+      [event("receipt", '{"summary":""}'), { source: "receipt" }],
+      [event("approval", "x"), { source: "approval" }],
+      [event("reply", "x"), { source: "event" }],
+      [event("context", task('Background command "旧的" completed')) + "\n接着做", { title: "接着做" }],
+      [event("context", task('Background command "旧的" completed')), {}],
+      [receipt + "\n顺便看看这个", { title: "顺便看看这个" }],
+    ];
+    for (const [text, expected] of cases) assert.deepEqual(turn("k", text), { key: "k", ...expected });
+  }
 });
 
 test("换了原生会话就分隔，只报整轮合计时不写大小，子 Agent 不算", () => {
@@ -151,6 +156,14 @@ test("大输入后命中不足两成才标，排除换模型、压缩、未上�
   assert.ok(listed.every(r => r.row.turn?.title === "目标"));
   assert.equal((await details(listed.at(-1)!)).added.status, "compacted");
   assert.ok(rowsFor(source, 0, [], true).every(r => !r.row.cacheMiss));
+});
+
+test("委派任务的标题只取正文，新旧标签都认", async () => {
+  const { turn } = await import("../src/records/record.ts");
+  for (const open of ['<tenon-event kind="task">\n系统说明', '<tenon-event kind="message" from="peer" fromTitle="a &gt; b" reminder="系统说明">']) {
+    assert.equal(turn("t", open + "\n目标\n第二行\n</tenon-event>").title?.startsWith("目标"), true);
+  }
+  assert.deepEqual(turn("t", '<tenon-event kind="receipt" reminder="系统说明">\n回执\n</tenon-event>'), { key: "t" });
 });
 
 test("比较完整工具定义和参数，忽略键序与压缩范围，保留 effort 变化", async () => {
