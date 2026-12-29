@@ -112,11 +112,20 @@ export class RequestList {
   private readonly opened = new Set<string>();
   /** 最近一次自动展开的轮次。 */
   private latest?: string;
+  /** 停在最下面，跟着新内容走。打开时就是。 */
+  private follow = true;
+  private height = 0;
   private readonly choose: (key: string) => void;
   private selected?: string;
 
   constructor(choose: (key: string) => void) {
     this.choose = choose;
+    this.element.addEventListener("scroll", () => this.settle());
+    // 底栏出现、窗口变矮或刚显示出来时，仍贴着最下面。
+    new ResizeObserver(() => {
+      this.height = this.element.clientHeight;
+      if (this.follow) this.element.scrollTop = this.element.scrollHeight;
+    }).observe(this.element);
     this.element.addEventListener("keydown", event => {
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       const all = [...this.element.querySelectorAll<HTMLElement>(".group-head, .row")].filter(each => each.offsetParent);
@@ -127,13 +136,18 @@ export class RequestList {
     });
   }
 
+  private settle() {
+    const { scrollTop, clientHeight, scrollHeight } = this.element;
+    // 高度刚变、还没重新贴底时，离底部有距离不算用户离开。
+    if (clientHeight === this.height) this.follow = scrollTop + clientHeight >= scrollHeight - 8;
+  }
+
   /** before 接在列表前面。more 表示还有更早的请求没加载。 */
   render(requests: RequestRow[], more: boolean, ...before: Node[]) {
-    const { element, rows, heads, owners, opened } = this;
+    const { element, rows, heads, owners, opened, follow } = this;
     const groups = groupsOf(requests);
     const newest = groups.at(-1)?.key;
     // 停在最下面时跟着新内容走，否则正在看的那一行留在原处。
-    const follow = element.scrollTop + element.clientHeight >= element.scrollHeight - 8;
     const top = element.getBoundingClientRect().top;
     const entries = [...heads, ...rows];
     // 更早的请求会插在轮次标题和已有的行之间，先认行，没有展开的再认标题。
@@ -182,6 +196,7 @@ export class RequestList {
         head.addEventListener("click", () => {
           if (!opened.delete(group.key)) opened.add(group.key);
           this.fold(group.key);
+          this.settle();
         });
         heads.set(group.key, head);
         const total = summary(group.rows);

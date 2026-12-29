@@ -129,7 +129,7 @@ test("一轮一行从旧到新，点开看每次请求，再看数字、回复�
   }, { claude: CLAUDE }, async page => {
     await open(page, "claude");
     await expect(rows(page)).toHaveCount(100);
-    // 从旧到新，只展开最新一轮，停在最下面。
+    // 从旧到新，只展开最新一轮，停在最下面，不被底部的原始记录挡住。
     await expect(heads(page)).toHaveCount(3);
     await expect(heads(page).nth(0)).toContainText("早先的一轮");
     await expect(heads(page).nth(0)).toContainText("已加载 96 次请求");
@@ -137,7 +137,9 @@ test("一轮一行从旧到新，点开看每次请求，再看数字、回复�
     await expect(heads(page).nth(1)).toHaveText("整理列表22.0 秒23:58 · 3 次请求 · 102 token/秒1 次缓存没命中");
     await expect(heads(page).nth(2)).toHaveText("写一份清单1.0 秒00:01 · 1 次请求");
     await expect(rows(page).filter({ visible: true })).toHaveCount(1);
-    await expect(rows(page).last()).toBeInViewport();
+    const rest = () => web(page).locator(".list").evaluate(({ scrollHeight, scrollTop, clientHeight }) => Math.round(scrollHeight - scrollTop - clientHeight));
+    await expect(rows(page).last()).toBeInViewport({ ratio: 1 });
+    expect(await rest()).toBe(0);
     await expect(web(page).locator(".date").filter({ visible: true })).toHaveText(["12月27日", "12月28日"]);
     await heads(page).nth(1).click();
     const list = rows(page).filter({ visible: true });
