@@ -19,7 +19,7 @@ export function tags(row: RequestRow) {
 
 function bar(...segments: Segment[]) {
   return h("div", {},
-    h("div", { class: "bar", "aria-hidden": "true" }, ...segments.map(({ tone, value, title }) => value > 0 && h("span", { class: tone, style: `flex-grow: ${value}`, title }))),
+    h("div", { class: "bar", "aria-hidden": "true" }, ...segments.map(({ tone, value, title }) => value > 0 && h("span", { class: tone, style: `flex-grow: ${Number(value)}`, title }))),
     h("div", { class: "legend" }, ...segments.map(({ tone, text, title }) => h("span", { class: tone, title }, text))));
 }
 

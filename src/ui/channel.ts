@@ -6,20 +6,20 @@ type Ask = Exclude<ToProcess, { type: "list" }>;
 type WithoutId<T> = T extends { id: number } ? Omit<T, "id"> : never;
 type Answer<T extends Reply["type"]> = Extract<Reply, { type: T }>;
 
-const waiting = new Map<number, PromiseWithResolvers<Reply>>();
+const waiting = new Map<number, { resolve(reply: Reply): void; reject(error: Error): void }>();
 let nextId = 0;
 
 export const send = (message: ToProcess) => window.tenonPanel.send(message as object as Record<string, never>);
 
 export async function ask<T extends Reply["type"]>(message: WithoutId<Ask>, _reply: T): Promise<Answer<T>> {
   const id = ++nextId;
-  const pending = Promise.withResolvers<Reply>();
-  waiting.set(id, pending);
-  send({ ...message, id } as Ask).catch(() => {
-    waiting.delete(id);
-    pending.reject(new Error(t("disconnected")));
-  });
-  return await pending.promise as Answer<T>;
+  return await new Promise<Reply>((resolve, reject) => {
+    waiting.set(id, { resolve, reject });
+    send({ ...message, id } as Ask).catch(() => {
+      waiting.delete(id);
+      reject(new Error(t("disconnected")));
+    });
+  }) as Answer<T>;
 }
 
 export function receive(reply: Reply) {
