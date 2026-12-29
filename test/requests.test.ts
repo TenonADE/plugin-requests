@@ -9,7 +9,7 @@ import { decodePluginManifest } from "@tenonade/protocol/plugin-manifest";
 import { decodePluginRpc } from "@tenonade/protocol/plugin-rpc";
 import type { Harness, Reply, Section, ToPage, ToProcess } from "../src/messages.ts";
 import { contents, Source } from "../src/source.ts";
-import { AGY, agy, CLAUDE, claude, CODEX, CODEX_FORK, codex, GROK, grok, lines, PI, pi, put } from "./fixtures.ts";
+import { AGY, agy, CLAUDE, claude, CODEX, CODEX_FORK, codex, digest, GROK, grok, lines, PI, pi, put } from "./fixtures.ts";
 
 const home = mkdtempSync(join(tmpdir(), "tn-requests-"));
 process.env.HOME = home;
@@ -44,7 +44,7 @@ test("Claude：按请求清单还原，没有另存的消息用摘要对上，�
     { key: "r2", state: "done", output: 8, ms: 2000, subagent: undefined, compact: undefined },
     { key: "r3", state: "open", output: undefined, ms: undefined, subagent: undefined, compact: undefined },
     { key: "m3", state: "done", output: 3, ms: undefined, subagent: true, compact: undefined },
-    { key: "c1", state: "done", output: 20, ms: 2000, subagent: true, compact: true },
+    { key: "c1", state: "done", output: 20, ms: 2000, subagent: undefined, compact: true },
   ]);
   assert.deepEqual([rows[0]!.input, rows[0]!.cacheRead, rows[0]!.cacheWrite], [2, 10, 5]);
   assert.deepEqual(await read(0, "system"), ["你是 Agent"]);
@@ -59,6 +59,20 @@ test("Claude：按请求清单还原，没有另存的消息用摘要对上，�
   // 旧格式没有清单，不能当成确切发送的内容。
   assert.deepEqual([notes(3, "system"), notes(3, "history")], [["absent"], ["inferred"]]);
   assert.deepEqual([await read(4, "history"), notes(4, "history")], [["请总结"], ["range"]]);
+});
+
+test("Claude：从旧记录续聊时，首条请求清单可以引用之前的用户和助手消息", async () => {
+  const id = "resumed";
+  const user = { role: "user", content: [{ type: "text", text: "原来的问题" }] };
+  const assistant = { role: "assistant", content: [{ type: "text", text: "第一段" }, { type: "text", text: "第二段" }] };
+  const file = put(home, `.claude/projects/-work/${id}.jsonl`, lines(
+    { type: "user", message: user },
+    ...assistant.content.map(block => ({ type: "assistant", message: { id: "m", role: "assistant", content: [block] } })),
+  ));
+  const { source, read } = await open("claude", id);
+  appendFileSync(file, lines({ type: "api-request", id: "r", params: {}, tail: [digest(user), digest(assistant)] }));
+  await source.refresh();
+  assert.deepEqual(await read(1, "history"), ["原来的问题", "第一段", "第二段"]);
 });
 
 test("Claude：清单引用的前一次请求不在文件里时，沿用的几条标为没有原文", async () => {

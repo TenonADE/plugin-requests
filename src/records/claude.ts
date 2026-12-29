@@ -1,10 +1,10 @@
 // Claude Code：~/.claude/projects/<目录>/<会话>.jsonl，子 agent 在 <会话>/subagents/ 下。
 // 新版逐次记下请求清单：api-request 从上一次请求保留前 keep 条，再接上 tail 列出的消息。
 // 消息用摘要指明，正文在 api-request-blob 里。能从对话行还原的不重复保存，需按同样的方法算摘要去对应。
-import { hash } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { Kind, RequestRow } from "../messages.ts";
 import {
-  array, image, item, missing, number, object, orAbsent, part, raw, string, time,
+  array, image, item, missing, number, object, orAbsent, part, raw, string, time, turn,
   type Entry, type Fields, type Item, type Json, type Reader, type Where,
 } from "./record.ts";
 
@@ -17,7 +17,22 @@ function sorted(value: Json | undefined): Json | undefined {
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(Object.keys(value).sort().map(key => [key, sorted(value[key])]));
 }
-const digest = (role: string, content: Json[]) => hash("sha256", JSON.stringify(sorted({ role, content })));
+
+/** 多行可以拼成一条消息。按规范化 JSON 的字段顺序增量算摘要，避免等下一次请求时留着正文。 */
+class Message {
+  readonly items: Item[] = [];
+  private readonly hash = createHash("sha256").update('{"content":[');
+
+  append(block: Json, item: Item) {
+    if (this.items.length) this.hash.update(",");
+    this.hash.update(JSON.stringify(sorted(block)));
+    this.items.push(item);
+  }
+
+  digest(role: "assistant" | "user") {
+    return this.hash.copy().update('],"role":"' + role + '"}').digest("hex");
+  }
+}
 
 const blocks = (content: Json | undefined): Json[] => typeof content === "string" ? [{ type: "text", text: content }] : array(content);
 
@@ -29,12 +44,14 @@ export class ClaudeReader implements Reader {
   private readonly answers = new Map<string, { answer: Answer; row: RequestRow }>();
   private readonly toolNames = new Map<string, string>();
   /** 上次请求之后的对话行，用来还原没有另存正文的消息。 */
-  private spoken = new Map<string, { content: Json[]; items: Item[] }>();
-  private heard: { content: Json[]; items: Item[] }[] = [];
-  private listening = false;
+  private readonly spoken = new Map<string, Message>();
+  private readonly prefixes = new Map<string, { items: Item[]; end: number }>();
+  private heard?: Message;
   /** 旧版没有请求清单，只能按对话先后列出。压缩后重新开始。 */
   private log: Item[] = [];
   private last?: RequestRow;
+  private turn?: RequestRow["turn"];
+  private compacted = false;
   private compact?: { row: RequestRow; history: Item[]; answer: Answer; params: Item };
   private readonly subagent: boolean;
 
@@ -70,19 +87,19 @@ export class ClaudeReader implements Reader {
 
   private resolve(tail: string[]) {
     const wanted = new Set(tail.filter(key => !this.messages.has(key)));
-    const found = (role: string, content: Json[], items: Item[]) => {
-      const key = digest(role, content);
-      if (wanted.delete(key)) this.messages.set(key, items);
-    };
-    if (wanted.size) for (const { content, items } of this.spoken.values()) found("assistant", content, items);
-    for (const { content, items } of this.heard) {
-      // 后面可能又接了不属于这条消息的行，从最长的开始试。
-      for (let end = content.length; end > 0 && wanted.size; end--) found("user", content.slice(0, end), items.slice(0, end));
+    for (const message of this.spoken.values()) {
+      if (!wanted.size) break;
+      const key = message.digest("assistant");
+      if (wanted.delete(key)) this.messages.set(key, message.items);
     }
-    this.spoken = new Map();
-    this.heard = [];
-    this.listening = false;
-    return tail.map(key => this.messages.get(key) ?? [missing]);
+    for (const key of wanted) {
+      const prefix = this.prefixes.get(key);
+      if (prefix) this.messages.set(key, prefix.items.slice(0, prefix.end));
+    }
+    this.spoken.clear();
+    this.prefixes.clear();
+    this.heard = undefined;
+    return tail.map(key => this.messages.get(key) ?? [{ ...missing }]);
   }
 
   line(row: Fields, where: Where) {
@@ -106,15 +123,17 @@ export class ClaudeReader implements Reader {
       case "user": this.user(row, where); break;
       case "attachment": this.attachment(row, where); break;
       case "system":
-        if (row.subtype === "compact_boundary") this.log = [];
-        else if (row.subtype === "api_error" && this.last?.state === "open") this.last.state = "failed";
+        if (row.subtype === "compact_boundary") {
+          this.log = [];
+          this.compacted = true;
+        } else if (row.subtype === "api_error" && this.last?.state === "open") this.last.state = "failed";
     }
   }
 
   private open(row: Partial<RequestRow> & { key: string }): RequestRow {
     // 后面又发了新的请求，前一次就不会再有回复。
     if (this.last?.state === "open") this.last.state = "failed";
-    return this.last = { harness: "claude", state: "open", ...(this.subagent && { subagent: true as const }), ...row };
+    return this.last = { harness: "claude", state: "open", turn: this.turn, ...(this.subagent && { subagent: true as const }), ...row };
   }
 
   private request(row: Fields, where: Where) {
@@ -127,7 +146,7 @@ export class ClaudeReader implements Reader {
     let keep = number(row.keep) ?? 0;
     if (keep && !base) {
       // 前一次请求不在这个文件里，只知道沿用了几条。
-      tail.unshift(...Array.from({ length: keep }, () => [missing]));
+      tail.unshift(...Array.from({ length: keep }, () => [{ ...missing }]));
       keep = 0;
     }
     const sent = {
@@ -136,14 +155,15 @@ export class ClaudeReader implements Reader {
       row: this.open({ key: id, at: time(row.timestamp), model: string(params.model) }),
     };
     this.requests.set(id, sent);
-    this.entries.push({ row: sent.row, parts: () => ({
-      params: part([sent.params]),
+    this.entries.push({ row: sent.row, output: sent.answer.items, compacted: this.compacted, parts: () => ({
+      params: orAbsent(sent.params.size ? [sent.params] : []),
       system: orAbsent(shape?.system ?? []),
       tools: orAbsent(shape?.tools ?? []),
       history: part(history(sent), ...(sent.cut ? ["placeholders" as const] : [])),
       output: output(sent.answer),
       raw: part(sent.answer.lines),
     }) });
+    this.compacted = false;
   }
 
   private assistant(row: Fields, where: Where) {
@@ -153,11 +173,11 @@ export class ClaudeReader implements Reader {
     const items = this.items("assistant", content, where, "message", "content");
     // Claude Code 自己写的提示，不是模型回复。
     if (message.model === "<synthetic>") return;
-    this.listening = false;
-    const spoken = this.spoken.get(id) ?? { content: [], items: [] };
+    this.heard = undefined;
+    // 旧会话续聊时，首条请求清单也可能引用之前的对话行。
+    const spoken = this.spoken.get(id) ?? new Message();
     this.spoken.set(id, spoken);
-    spoken.content.push(...content);
-    spoken.items.push(...items);
+    content.forEach((block, index) => spoken.append(block, items[index]!));
 
     let current = this.answers.get(id);
     if (!current) {
@@ -169,10 +189,11 @@ export class ClaudeReader implements Reader {
         const answer: Answer = { items: [], lines: [], encrypted: false };
         const request = this.open({ key: id, at: time(row.timestamp) });
         current = { answer, row: request };
-        this.entries.push({ row: request, parts: () => ({
+        this.entries.push({ row: request, output: answer.items, compacted: this.compacted, parts: () => ({
           params: part([], "absent"), system: part([], "absent"), tools: part([], "absent"),
           history: part(before.slice(0, end), "inferred"), output: output(answer), raw: part(answer.lines),
         }) });
+        this.compacted = false;
       }
       this.answers.set(id, current);
     }
@@ -200,11 +221,17 @@ export class ClaudeReader implements Reader {
   private user(row: Fields, where: Where) {
     const { content } = object(row.message);
     const items = this.items("user", content, where, "message", "content");
-    if (!this.listening) this.heard.push({ content: [], items: [] });
-    this.listening = true;
-    const heard = this.heard.at(-1)!;
-    heard.content.push(...blocks(content));
-    heard.items.push(...items);
+    if (!row.isMeta && !row.isCompactSummary && !row.isVisibleInTranscriptOnly && !row.sourceToolAssistantUUID &&
+        !items.some(item => item.kind === "result") && items.some(item => item.kind === "user" || item.kind === "image")) {
+      this.turn = turn(string(row.turnPromptId) ?? string(row.uuid) ?? String(where().offset), content);
+    }
+    const heard = this.heard ??= new Message();
+    blocks(content).forEach((block, index) => {
+      heard.append(block, items[index]!);
+      // 连续的 user 行中可能只有前几段送进了下一次请求。
+      const key = heard.digest("user");
+      if (!this.prefixes.has(key)) this.prefixes.set(key, { items: heard.items, end: heard.items.length });
+    });
     this.log.push(...items);
     this.compact?.history.push(...items);
   }
@@ -220,7 +247,7 @@ export class ClaudeReader implements Reader {
         row: this.open({ key: string(row.uuid)!, at: time(row.timestamp), model: string(object(sent).model), compact: true }),
         history: [] as Item[], answer, params: item("params", sent, where("attachment", "sent")),
       };
-      this.entries.push({ row: current.row, parts: () => ({
+      this.entries.push({ row: current.row, output: answer.items, parts: () => ({
         params: part([current.params]), system: part([], "absent"), tools: part([], "absent"),
         history: part(current.history, "range"), output: part([], "absent"), raw: part(answer.lines),
       }) });

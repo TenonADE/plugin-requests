@@ -2,12 +2,13 @@
 // 压缩或回退后 chat_history 会整个重写，之前的请求不再保留。
 import type { RequestRow } from "../messages.ts";
 import {
-  array, item, number, object, orAbsent, part, raw, string, time,
+  array, item, number, object, orAbsent, part, raw, string, time, turn,
   type Entry, type Fields, type Item, type Json, type Reader, type Where,
 } from "./record.ts";
 
 export class GrokReader implements Reader {
   readonly entries: Entry[] = [];
+  private turn?: RequestRow["turn"];
   private system: Item[] = [];
   private tools: Item[] = [];
   private readonly history: Item[] = [];
@@ -34,7 +35,12 @@ export class GrokReader implements Reader {
   line(row: Fields, where: Where) {
     switch (row.type) {
       case "system": this.system = [item("system", row.content, where("content"))]; break;
-      case "user": this.history.push(item("user", row.content, where("content"))); break;
+      case "user": {
+        const user = item("user", row.content, where("content"));
+        this.turn = turn(String(where().offset), row.content);
+        this.history.push(user);
+        break;
+      }
       case "tool_result":
         this.history.push(item("result", row.content, where("content"), this.names.get(string(row.tool_call_id) ?? "")));
         break;
@@ -64,10 +70,11 @@ export class GrokReader implements Reader {
     });
     this.history.push(...own);
     const output = [...items, ...own];
-    const request: RequestRow = { key: String(this.entries.length), harness: "grok", model: string(row.model_id), state: "done" };
+    const request: RequestRow = { key: String(this.entries.length), harness: "grok", turn: this.turn, model: string(row.model_id), state: "done" };
     const all = [...lines, raw(row, where)];
-    this.entries.push({ row: request, parts: () => ({
-      params: part([], "absent"), system: orAbsent(this.system), tools: orAbsent(this.tools),
+    const { system, tools } = this;
+    this.entries.push({ row: request, output, parts: () => ({
+      params: part([], "absent"), system: orAbsent(system), tools: orAbsent(tools),
       history: part(this.history.slice(0, start), "inferred"),
       output: output.length ? part(output, ...(encrypted ? ["encrypted" as const] : []), ...(request.calls ? ["turnTotal" as const] : [])) : part([], "noReply"),
       raw: part(all),
@@ -89,10 +96,10 @@ export class GrokReader implements Reader {
       const calls = number(turn.modelCalls) ?? 0;
       count += calls;
       if (!calls) continue;
-      const read = number(turn.cachedReadTokens) ?? 0;
+      const read = number(turn.cachedReadTokens);
       const write = number(turn.cacheCreationTokens) ?? 0;
       Object.assign(this.entries[count - 1]!.row, {
-        input: Math.max(0, (number(turn.inputTokens) ?? 0) - read - write), cacheRead: read, cacheWrite: write,
+        input: Math.max(0, (number(turn.inputTokens) ?? 0) - (read ?? 0) - write), cacheRead: read, cacheWrite: write,
         output: number(turn.outputTokens), ...(calls > 1 && { calls }),
       });
     }

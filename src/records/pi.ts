@@ -1,7 +1,7 @@
 // Pi：~/.pi/agent/sessions/<目录>/<时间>_<会话>.jsonl。每行指向上一行，重新编辑会分出新的支线。
 import type { RequestRow } from "../messages.ts";
 import {
-  array, image, item, number, object, orAbsent, part, raw, string, time,
+  array, image, item, number, object, orAbsent, part, raw, string, time, turn,
   type Entry, type Fields, type Item, type Reader, type Where,
 } from "./record.ts";
 
@@ -9,6 +9,8 @@ interface Node {
   id: string;
   parent?: Node;
   items: Item[];
+  turn?: RequestRow["turn"];
+  compacted?: boolean;
   /** 系统提示按名称分段，后面的行只写有变化的段。 */
   system?: [string, Item][];
   tools?: Item[];
@@ -26,6 +28,8 @@ export class PiReader implements Reader {
     const id = string(row.id);
     if (!id || row.type === "session") return;
     const node: Node = { id, parent: this.nodes.get(string(row.parentId) ?? ""), items: [] };
+    node.turn = node.parent?.turn;
+    node.compacted = node.parent?.compacted;
     this.nodes.set(id, node);
     const message = object(row.message);
     switch (row.type) {
@@ -33,6 +37,7 @@ export class PiReader implements Reader {
       case "branch_summary": node.items = [item("context", row.summary, where("summary"), "branch_summary")]; break;
       case "compaction":
         node.items = [item("context", row.summary, where("summary"), "compaction")];
+        node.compacted = true;
         node.keepFrom = string(row.firstKeptEntryId) ?? id;
         break;
       case "context_edit": {
@@ -49,6 +54,7 @@ export class PiReader implements Reader {
             item("tool", tool, where("message", "toolsAdded", index), string(object(tool).name)));
         } else {
           node.items = this.items(message, where);
+          if (message.role === "user") node.turn = turn(id, message.content);
           if (message.role === "assistant") this.request(row, message, node, where);
         }
     }
@@ -78,20 +84,21 @@ export class PiReader implements Reader {
     const reported = number(message.durationMs);
     const { stopReason } = message;
     const request: RequestRow = {
-      key: node.id, harness: "pi", at, model: string(message.model),
+      key: node.id, harness: "pi", turn: node.turn, at, model: string(message.model),
       ms: reported ?? (at && end ? end - at : undefined), ...(reported === undefined && { approximate: true as const }),
       input: number(usage.input), cacheRead: number(usage.cacheRead), cacheWrite: number(usage.cacheWrite), output: number(usage.output),
       state: stopReason === "error" || stopReason === "aborted" ? "failed" : "done",
     };
     const line = raw(row, where);
     const hidden = array(message.content).some(block => object(block).type === "thinking" && !object(block).thinking);
-    this.entries.push({ row: request, parts: () => {
+    this.entries.push({ row: request, output: node.items, compacted: node.compacted, parts: () => {
       const { system, tools, history } = context(node.parent);
       return {
         params: part([], "absent"), system: orAbsent(system), tools: orAbsent(tools), history: part(history, "inferred"),
         output: node.items.length ? part(node.items, ...(hidden ? ["encrypted" as const] : [])) : part([], "noReply"), raw: part([line]),
       };
     } });
+    node.compacted = false;
   }
 }
 

@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { UsageRecord, UsageRequest } from "@tenonade/protocol";
+import { compare } from "../src/compare.ts";
+import { speed, type RequestRow, type ToPage } from "../src/messages.ts";
+import { Panel } from "../src/panel.ts";
+import { rowsFor, type Listed } from "../src/rows.ts";
+import { Source } from "../src/source.ts";
+import { CLAUDE, claude, CODEX, codex, GROK, grok, lines, PI, pi, put } from "./fixtures.ts";
+
+const home = mkdtempSync(join(tmpdir(), "tn-requests-data-"));
+process.env.HOME = home;
+for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "GROK_HOME"]) delete process.env[name];
+process.on("exit", () => rmSync(home, { recursive: true, force: true }));
+for (const write of [claude, codex, pi, grok]) write(home);
+
+async function open(harness: RequestRow["harness"], id: string) {
+  const source = new Source(harness, id);
+  await source.refresh();
+  return source;
+}
+
+const details = ({ entry, previous }: Listed) => compare(entry, entry.parts(), previous);
+const usage = (at: number, extra: Partial<UsageRequest> = {}): UsageRecord => ({
+  sessionId: "s", runtimeId: "d:pi:default", runId: "r", nativeSessionId: PI,
+  request: { at, model: "pi-demo", inputTokens: 5, outputTokens: 6, cacheReadTokens: 7, durationMs: 1000 + at, firstTokenMs: at, ...extra },
+});
+
+test("相邻相同 token 按顺序补时，缺一条不猜，缺少用量时保留原耗时", async () => {
+  const source = await open("pi", PI);
+  const all = [usage(10), usage(20), usage(30)];
+  const rows = rowsFor(source, 0, all).map(r => r.row);
+  assert.deepEqual(rows.map(row => [row.ms, row.firstTokenMs, row.approximate]), [[1010, 10, undefined], [1020, 20, undefined], [1030, 30, undefined]]);
+  assert.deepEqual(rowsFor(source, 0, all.slice(1)).map(r => [r.row.ms, r.row.firstTokenMs]), [[1500, undefined], [2000, undefined], [2000, undefined]]);
+  assert.deepEqual(rowsFor(source, 0, []).map(r => r.row.approximate), [undefined, true, true]);
+});
+
+test("漏记、模型不同、次序冲突和多次合计不串行", async () => {
+  const source = await open("codex", CODEX);
+  const a = usage(1, { model: "gpt-demo", inputTokens: 40, cacheReadTokens: 60, outputTokens: 7 });
+  const b = usage(2, { model: "gpt-demo", inputTokens: 50, cacheReadTokens: 100, outputTokens: 7 });
+  const waits = (...records: UsageRecord[]) => rowsFor(source, 0, records).map(r => r.row.firstTokenMs);
+  assert.deepEqual(waits(b), [undefined, 2]);
+  assert.deepEqual(waits(b, a), [undefined, undefined]);
+  assert.deepEqual(waits({ ...a, request: { ...a.request, model: "other" } }, b), [undefined, 2]);
+  assert.deepEqual(waits({ ...a, request: { ...a.request, calls: 2 } }, b), [undefined, 2]);
+  const grok = await open("grok", GROK);
+  const aggregate = usage(8, { inputTokens: 20, cacheReadTokens: 80, outputTokens: 9, model: "grok-demo" });
+  assert.equal(rowsFor(grok, 0, [aggregate])[1]!.row.firstTokenMs, undefined);
+});
+
+test("速度只计至少 500ms 的生成时间，整组按时间加权且排除子 Agent", () => {
+  const row: RequestRow = { harness: "pi", key: "a", state: "done", ms: 1000, firstTokenMs: 500, output: 20 };
+  assert.equal(speed(row), 40);
+  const skipped: RequestRow[] = [{ ...row, output: 0 }, { ...row, output: undefined }, { ...row, ms: undefined }, { ...row, ms: 999 },
+    { ...row, firstTokenMs: undefined }, { ...row, approximate: true }, { ...row, calls: 2 }];
+  for (const item of skipped) assert.equal(speed(item), undefined);
+  assert.equal(speed(skipped), undefined);
+  assert.equal(speed([row, { ...row, ms: 2000 }, { ...row, subagent: true }, ...skipped]), 20);
+});
+
+test("Claude 用户轮、去重工具、回复开头和独立子线，历史只返回新增段的起点", async () => {
+  const source = await open("claude", CLAUDE);
+  const output = source.entries[0]!.output;
+  output.push(output[1]!, { ...output[1]!, name: "Bash" });
+  const rows = rowsFor(source, 0, []);
+  assert.deepEqual(rows[0]!.row.turn, rows[1]!.row.turn);
+  assert.equal(rows[0]!.row.turn?.title, "看看 README");
+  assert.deepEqual(rows[0]!.row.action, { tools: ["Read", "Bash"] });
+  assert.deepEqual(rows[1]!.row.action, { reply: "这是示例项目" });
+  assert.equal(rows[3]!.row.turn?.title, "查一下");
+  assert.deepEqual((await details(rows[3]!)).added, { status: "first" });
+  assert.deepEqual(await details(rows[1]!), { added: { status: "added", from: 1 },
+    changes: { system: "unchanged", tools: "unchanged", params: "unchanged" } });
+  assert.deepEqual((await details(rows[2]!)).added, { status: "mismatch" });
+});
+
+test("Pi 分支改写、压缩和推断提示，缺参数不可比较", async () => {
+  const rows = rowsFor(await open("pi", PI), 1, []);
+  assert.deepEqual(rows.map(r => r.row.turn?.title), ["第一问", "第二问", "第二问"]);
+  assert.notEqual(rows[0]!.row.turn?.key, rows[1]!.row.turn?.key);
+  assert.equal(rows[1]!.row.turn?.key, rows[2]!.row.turn?.key);
+  assert.deepEqual(await details(rows[1]!), { added: { status: "mismatch" },
+    changes: { system: "changed", tools: "unchanged", params: "unknown" } });
+  assert.equal((await details(rows[2]!)).added.status, "compacted");
+  assert.deepEqual(rows[2]!.entry.parts().history.notes, ["inferred"]);
+});
+
+test("大输入后命中不足两成才标，排除换模型、压缩、未上报和子 Agent", async () => {
+  const id = "cache";
+  const rows = [
+    [8100, 0], [10000, 0], [10000, 2000], [10000, 1999], [10000, 0, "next"], [10000, undefined], [10000, 0],
+  ].map(([input, cached, model], i) => ({ type: "token_usage_record", payload: { response_id: String(i), model: model ?? "m",
+    usage: { input_tokens: input, cached_input_tokens: cached } } }));
+  const user = (text: string, order?: number) => ({ type: "response_item", payload: { type: "message", role: "user", content: [{ text }] },
+    metadata: { client_authored: false, user_input_order: order } });
+  put(home, ".codex/sessions/rollout-cache.jsonl", lines(
+    { type: "event_msg", payload: { type: "task_started", turn_id: "t" } }, user("环境说明"),
+    user('<tenon-event kind="task">\n系统说明\n目标\n</tenon-event>', 0), rows[0], user("补充", 1),
+    ...rows.slice(1), { type: "compacted", payload: {} }, rows[1],
+  ));
+  const source = await open("codex", id);
+  const listed = rowsFor(source, 0, []);
+  assert.deepEqual(listed.map(r => r.row.cacheMiss ?? false), [false, false, false, true, false, false, false, false]);
+  assert.ok(listed.every(r => r.row.turn?.title === "目标"));
+  assert.equal((await details(listed.at(-1)!)).added.status, "compacted");
+  assert.ok(rowsFor(source, 0, [], true).every(r => !r.row.cacheMiss));
+});
+
+test("比较完整工具定义和参数，忽略键序与压缩范围，保留 effort 变化", async () => {
+  const shape = (shapeHash: string, suffix: string) => ({ type: "api-request-shape", shapeHash,
+    shape: { system: [{ text: "相同" }], tools: [{ name: "Read", description: "a".repeat(300) + suffix }] } });
+  const req = (id: string, params: object) => ({ type: "api-request", shapeHash: id, id, params });
+  put(home, ".claude/projects/-work/change.jsonl", lines(
+    shape("a", "a"), req("a", { model: "m", output_config: { effort: "high" }, turns: [1], digest: "a" }),
+    shape("b", "b"), req("b", { output_config: { effort: "high" }, model: "m", turns: [2], from: 2, cutDigest: "b" }),
+    { type: "system", subtype: "compact_boundary" }, shape("c", "b"), req("c", { model: "m", output_config: { effort: "low" } }),
+  ));
+  const rows = rowsFor(await open("claude", "change"), 0, []);
+  assert.deepEqual((await details(rows[1]!)).changes, { system: "unchanged", tools: "changed", params: "unchanged" });
+  assert.deepEqual(await details(rows[2]!), { added: { status: "compacted" },
+    changes: { system: "unchanged", tools: "unchanged", params: "changed" } });
+});
+
+test("跳转等待首读，加载范围外的请求，按入库顺序增量补时，找不到或跨会话返回 null", async t => {
+  const id = "long";
+  const size = 505;
+  const records = Array.from({ length: size }, (_, i) => ({ ...usage(1000 + i, { inputTokens: i }), nativeSessionId: id }));
+  put(home, ".pi/agent/sessions/--work--/date_long.jsonl", lines(...records.map((_, i) => ({
+    type: "message", id: String(i), parentId: i ? String(i - 1) : null, timestamp: i, message: {
+      role: "assistant", model: "pi-demo", content: [{ type: "text", text: "好" }], usage: { input: i, output: 6, cacheRead: 7 },
+    },
+  }))));
+  // 最后一条用量晚于文件，且 at 比上一条更早。
+  const latest = records.pop()!;
+  latest.request.at = 50;
+  const page = records.toReversed();
+  const gate = Promise.withResolvers<void>();
+  const messages: ToPage[] = [];
+  const limits: number[] = [];
+  const panel = new Panel({
+    push: async message => { messages.push(message); },
+    log: error => assert.fail(error),
+    request: async command => {
+      if (command.type === "GetSnapshot") return { entities: [] };
+      assert.equal(command.type, "ListUsageRequests");
+      await gate.promise;
+      const limit = command.limit!;
+      limits.push(limit);
+      const start = Number(command.cursor ?? 0);
+      return { requests: page.slice(start, start + limit), nextCursor: start + limit < page.length ? String(start + limit) : undefined };
+    },
+  }, { sessionId: "s", cwd: home });
+  t.after(() => panel.close());
+  async function locate(at: number, key: string | null, sessionId = "s") {
+    await panel.receive({ type: "locate", id: 1, target: { type: "request", sessionId, runId: "r", at } });
+    assert.deepEqual(messages.pop(), { type: "located", id: 1, key });
+  }
+  const first = locate(1503, "0:503");
+  assert.deepEqual(messages.map(m => m.type), ["reading"]);
+  gate.resolve();
+  await first;
+  const lists = () => messages.filter(m => m.type === "list");
+  assert.equal(lists()[0]!.rows.length, 100);
+  await locate(1502, "0:502");
+  assert.equal(lists().length, 1);
+  await locate(1000, "0:0");
+  assert.deepEqual(lists().slice(1).map(m => [m.rows.length, m.more]), [[500, true], [5, undefined]]);
+  assert.equal(lists()[1]!.rows[0]!.key, "0:0");
+  await locate(1000, null, "other");
+  assert.deepEqual(limits, [500, 500]);
+  page.unshift(latest);
+  await locate(50, "0:504");
+  assert.equal(lists().at(-1)!.rows.at(-1)!.firstTokenMs, 1504);
+  await locate(99999, null);
+  assert.deepEqual(limits, [500, 500, 32, 32]);
+});
+
+test("主线与子 Agent 只匹配各自的用量，计时不全不推算速度", async () => {
+  const source = await open("claude", CLAUDE);
+  const record = (at: number, extra: Partial<UsageRequest>) => usage(at, { model: "claude-demo",
+    inputTokens: 2, cacheReadTokens: 10, cacheWriteTokens: 5, ...extra });
+  const rows = rowsFor(source, 0, [
+    record(10, { outputTokens: 30, durationMs: undefined }),
+    record(20, { outputTokens: 8, firstTokenMs: undefined }),
+    record(30, { model: "claude-small", subagent: true, outputTokens: undefined }),
+  ]);
+  assert.deepEqual(rows.slice(0, 2).map(({ row }) => [row.ms, row.firstTokenMs, speed(row)]),
+    [[2000, 10, undefined], [1020, undefined, undefined]]);
+  assert.equal(rows[3]!.row.firstTokenMs, 30);
+  const grok = rowsFor(await open("grok", GROK), 1, []);
+  assert.deepEqual((await details(grok[1]!)).added, { status: "added", from: 1 });
+  assert.deepEqual(grok[1]!.entry.parts().history.notes, ["inferred"]);
+});

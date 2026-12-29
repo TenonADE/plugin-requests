@@ -33,11 +33,12 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attributes: Rec
 
 const PATHS = {
   chevron: "M6 4l4 4-4 4",
-  back: "M9.5 3.5L5 8l4.5 4.5",
+  back: "M13 8H3.5M7.5 4l-4 4 4 4",
+  left: "M9.5 4l-4 4 4 4",
+  right: "M6.5 4l4 4-4 4",
   copy: "M5.5 5.5h7.5v7.5H5.5zM10.5 5.5V3H3v7.5h2.5",
   check: "M3.5 8.5l3 3 6-7",
   search: "M7 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM10.3 10.3L13.5 13.5",
-  clear: "M4.5 4.5l7 7M11.5 4.5l-7 7",
   lines: "M3 4h10M3 8h10M3 12h6",
 };
 

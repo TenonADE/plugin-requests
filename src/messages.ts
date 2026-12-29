@@ -1,5 +1,7 @@
 // 网页和插件进程之间的消息。网页只用请求 ID、段落和序号指明要看什么，不传路径。
 
+import type { PluginRequestLink } from "@tenonade/protocol";
+
 export type Harness = "claude" | "codex" | "pi" | "agy" | "grok";
 export const SECTIONS = ["params", "system", "tools", "history", "output", "raw"] as const;
 export type Section = (typeof SECTIONS)[number];
@@ -21,6 +23,11 @@ export interface RequestRow {
   at?: number;
   model?: string;
   ms?: number;
+  firstTokenMs?: number;
+  turn?: { key: string; title?: string };
+  /** 优先列工具名，没有调用时给回复开头。 */
+  action?: { tools: string[] } | { reply: string };
+  cacheMiss?: true;
   /** 耗时由前后两条记录的时间推算。 */
   approximate?: true;
   /** 不含缓存。 */
@@ -35,6 +42,27 @@ export interface RequestRow {
   compact?: true;
   state: "done" | "failed" | "open";
 }
+
+/** 每秒输出 token 数。传单行时可看子 Agent 自己的速度，传一组时只算主线。 */
+export function speed(value: RequestRow | readonly RequestRow[]): number | undefined {
+  const single = "key" in value;
+  let tokens = 0;
+  let elapsed = 0;
+  for (const row of single ? [value] : value) {
+    if ((!single && row.subagent) || row.approximate || (row.calls ?? 1) > 1 ||
+        row.ms === undefined || row.firstTokenMs === undefined || !row.output) continue;
+    const generation = row.ms - row.firstTokenMs;
+    if (generation < 500) continue;
+    tokens += row.output;
+    elapsed += generation;
+  }
+  return elapsed ? tokens * 1000 / elapsed : undefined;
+}
+
+export type Change = "changed" | "unchanged" | "unknown";
+export type Changes = Record<"system" | "tools" | "params", Change>;
+/** from 是 history 中第一条新增内容的绝对下标。沿用该段的 notes、分页和正文接口。 */
+export type Added = { status: "added"; from: number } | { status: "first" | "compacted" | "mismatch" };
 
 export interface ItemRow {
   kind: Kind;
@@ -60,6 +88,7 @@ export interface SourceRow {
 
 export type ToProcess =
   | { type: "list"; limit: number }
+  | { type: "locate"; id: number; target: PluginRequestLink }
   | { type: "detail"; id: number; key: string }
   | { type: "items"; id: number; key: string; section: Section; from: number }
   | { type: "text"; id: number; key: string; section: Section; index: number; from: number }
@@ -70,7 +99,8 @@ export type ToProcess =
 export interface Match { section: Section; index: number; item: ItemRow; snippet: string }
 
 export type Reply =
-  | { type: "detail"; id: number; row: RequestRow; sections: SectionPage[] }
+  | { type: "located"; id: number; key: string | null }
+  | { type: "detail"; id: number; row: RequestRow; sections: SectionPage[]; added: Added; changes: Changes }
   | { type: "items"; id: number; page: SectionPage }
   | { type: "text"; id: number; text: string; total: number }
   | { type: "found"; id: number; matches: Match[]; more: boolean }
@@ -80,6 +110,6 @@ export type Reply =
 export type ToPage =
   | { type: "remote" }
   | { type: "reading" }
-  /** 从旧到新，只含最近的 limit 条。remoteRuns 是在别的电脑上运行的段数。 */
-  | { type: "list"; rows: RequestRow[]; total: number; sources: SourceRow[]; remoteRuns: number }
+  /** 从旧到新，只含最近的 limit 条。more 表示还有下一帧，合并后再展示。remoteRuns 是在别的电脑上运行的段数。 */
+  | { type: "list"; rows: RequestRow[]; more?: true; total: number; sources: SourceRow[]; remoteRuns: number }
   | Reply;

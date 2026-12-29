@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 const { startDaemon } = await import(resolve("../daemon/dist/api/server.js"));
 const { Items } = await import(resolve("../daemon/dist/runtime/items.js"));
 
+const usage = JSON.parse(process.env.TN_USAGE);
 const drivers = Object.entries(JSON.parse(process.env.TN_SESSIONS)).map(([harness, nativeSessionId]) => {
   const session = {
     nativeSessionId,
@@ -11,7 +12,9 @@ const drivers = Object.entries(JSON.parse(process.env.TN_SESSIONS)).map(([harnes
       const items = new Items();
       yield* items.text(turn.id, "agentMessage", "好的。");
       yield items.put({ type: "agentMessage", id: turn.id, status: "completed", text: "好的。" });
-      yield { type: "UsageUpdated", inputTokens: 1, outputTokens: 1, request: { at: Date.now(), model: "demo", inputTokens: 1, outputTokens: 1 } };
+      for (const request of usage[harness] ?? [{ at: Date.now(), model: "demo", inputTokens: 1, outputTokens: 1 }]) {
+        yield { type: "UsageUpdated", inputTokens: request.inputTokens, outputTokens: request.outputTokens, request };
+      }
       yield { type: "TurnEnded", status: "completed" };
     },
     async cancelTurn() {},

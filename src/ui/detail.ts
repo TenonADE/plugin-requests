@@ -1,157 +1,245 @@
-// 一次请求的内容：分段折叠，可以查找。也用来显示整份原始记录。
-import type { RequestRow, Section, SectionPage } from "../messages.ts";
+// 一次请求的内容：先是耗时、输入和回复，再是新增内容和完整请求。也用来显示整份原始记录。
+import type { Added, Reply, Section, SectionPage } from "../messages.ts";
 import { ask } from "./channel.ts";
 import { h, icon } from "./dom.ts";
-import { itemElement, type Load } from "./items.ts";
-import { clock, count, day, duration, noteText, sectionName, t } from "./text.ts";
+import { itemElement, Items, link, note, textLoad } from "./items.ts";
+import { input, tags, timing } from "./stats.ts";
+import { comparison, noteText, sectionName, t } from "./text.ts";
 
-const note = (text: string | (() => string)) => h("p", { class: "section-note" }, text);
-const link = (text: () => string, run: () => Promise<void>) => {
-  const button = h("button", { class: "link", type: "button" }, text);
-  button.addEventListener("click", () => {
-    button.disabled = true;
-    run().catch(() => { button.disabled = false; });
-  });
-  return button;
-};
+type Content = Extract<Reply, { type: "detail" }>;
+type Fold = Section | "full";
+/** 详情里独立更新的一块。grow 能接上新内容时返回 true，否则整块重建。 */
+interface Block { element: HTMLElement; ready?: Promise<unknown>; grow?(content: Content): boolean }
 
-export function stats(row: RequestRow) {
-  const values: [() => string, () => string][] = [];
-  if (row.input !== undefined) values.push([() => t("input"), () => count(row.input!)]);
-  if (row.cacheRead !== undefined) values.push([() => t("cacheRead"), () => count(row.cacheRead!)]);
-  if (row.cacheWrite) values.push([() => t("cacheWrite"), () => count(row.cacheWrite!)]);
-  if (row.output !== undefined) values.push([() => t("output"), () => count(row.output!)]);
-  if (row.ms !== undefined) values.push([() => t("took"), () => (row.approximate ? t("about") : "") + duration(row.ms!)]);
-  return h("dl", { class: "stats" }, ...values.map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value))),
-    row.input === undefined && h("div", {}, h("dt", {}, () => t("noTokens"))),
-    row.calls !== undefined && h("div", {}, h("dt", {}, () => `${row.calls} ${t("calls")}`)));
-}
+const REQUEST = ["history", "system", "tools", "params"] as const;
+const page = ({ sections }: Content, name: Section) => sections.find(section => section.name === name)!;
+const countText = (total: number) => h("span", { class: "section-count" }, () => t("items", total));
 
-const text = (key: string, section: Section, index: number): Load => from => ask({ type: "text", key, section, index, from }, "text");
-
-function sectionElement(key: string, first: SectionPage, opened: Set<Section>) {
-  const { name, notes, total } = first;
-  const absent = !total && notes.includes("absent");
-  const head = h("button", { class: "section-head", type: "button", "aria-expanded": absent ? undefined : String(opened.has(name)), disabled: absent ? "" : undefined },
-    absent ? h("span", { class: "indent" }) : icon("chevron"), h("span", { class: "section-name" }, () => sectionName(name)),
-    h("span", { class: "section-count" }, () => absent ? noteText("absent") : total ? count(total) : ""));
-  const items = h("div", { class: "items" });
-  const body = h("div", { class: "section-body", hidden: opened.has(name) ? undefined : "" });
-  const render = (page: SectionPage) => page.items.map((item, index) => itemElement(item, text(key, name, page.from + index)));
-  const load = async (from: number) => (await ask({ type: "items", key, section: name, from }, "items")).page;
-
-  let filled = false;
-  function fill() {
-    filled = true;
-    for (const each of notes) if (each !== "absent") body.append(note(() => noteText(each)));
-    let start = first.from;
-    let end = first.from + first.items.length;
-    items.append(...render(first));
-    const earlier = link(() => t("previous"), async () => {
-      const size = Math.min(100, start);
-      const page = await load(start - size);
-      items.prepend(...render({ ...page, items: page.items.slice(0, size) }));
-      start = page.from;
-      earlier.disabled = false;
-      earlier.hidden = !start;
-    });
-    const later = link(() => t("next"), async () => {
-      const page = await load(end);
-      items.append(...render(page));
-      end += page.items.length;
-      later.disabled = false;
-      later.hidden = end >= total;
-    });
-    earlier.hidden = !start;
-    later.hidden = end >= total;
-    body.append(earlier, items, later);
-  }
-  if (opened.has(name)) fill();
-  head.addEventListener("click", () => {
-    body.hidden = !body.hidden;
-    head.setAttribute("aria-expanded", String(!body.hidden));
-    if (body.hidden) opened.delete(name);
-    else opened.add(name);
-    if (!filled) fill();
-  });
-  return h("section", { "data-section": name }, head, body);
+async function addedContent(key: string, added: Added, history: SectionPage) {
+  if (added.status !== "added") return [note(() => comparison(added.status as Exclude<Added["status"], "added">))];
+  const { from } = added;
+  if (from >= history.total) return [note(() => t("nothingAdded"))];
+  // history 的首页从末尾取，新增内容可能从更早的地方开始。
+  const first = from >= history.from ? { ...history, from, items: history.items.slice(from - history.from) }
+    : (await ask({ type: "items", key, section: "history", from }, "items")).page;
+  return [...(history.notes.includes("inferred") ? [note(() => t("addedInferred"))] : []), new Items(key, first, from).element];
 }
 
 export class Detail {
   readonly element = h("div", { class: "detail" });
+  readonly find = h("button", { class: "button", type: "button", title: () => t("find"), "aria-label": () => t("find"), "aria-expanded": "false" }, icon("search"));
+  readonly search = h("div", { class: "search", hidden: "" });
+  private readonly body = h("div", { class: "content" });
+  private readonly results = h("div", { class: "content", hidden: "" });
+  private readonly query = h("input", { type: "text", placeholder: () => t("search"), "aria-label": () => t("search"), spellcheck: "false" });
   /** 切换请求时保持展开的段。 */
-  private readonly opened = new Set<Section>(["output"]);
+  private readonly opened = new Set<Fold>();
+  private readonly blocks = new Map<string, Block & { data: string }>();
+  private key?: string;
   private version = 0;
+  private searches = 0;
+  /** 查找前看到的位置。 */
+  private position = 0;
 
-  clear() {
-    this.version++;
-    this.element.replaceChildren(h("div", { class: "note" }, () => t("pick")));
+  constructor() {
+    this.element.append(this.results, this.body);
+    this.search.append(this.query);
+    this.find.addEventListener("click", () => this.toggleSearch(!!this.search.hidden));
+    this.search.addEventListener("keydown", event => {
+      if (event.key !== "Escape") return;
+      this.toggleSearch(false);
+      this.find.focus();
+    });
+    let timer = 0;
+    this.query.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => void this.runSearch(), 250);
+    });
   }
 
-  async show(row: RequestRow) {
-    const version = ++this.version;
-    let detail;
+  toggleSearch(open: boolean) {
+    this.search.hidden = !open;
+    this.find.setAttribute("aria-expanded", String(open));
+    if (open) this.query.focus();
+    else {
+      this.query.value = "";
+      void this.runSearch();
+    }
+  }
+
+  private async runSearch() {
+    const { key, results, body } = this;
+    const query = this.query.value.trim();
+    const mine = ++this.searches;
+    if (results.hidden) this.position = this.element.scrollTop;
+    const closing = !query && !results.hidden;
+    results.hidden = !query;
+    body.hidden = !!query;
+    if (closing) this.element.scrollTop = this.position;
+    if (!query || !key) return results.replaceChildren();
+    results.replaceChildren(note(() => t("searching")));
     try {
-      detail = await ask({ type: "detail", key: row.key }, "detail");
+      const { matches, more } = await ask({ type: "search", key, query }, "found");
+      if (mine !== this.searches) return;
+      results.replaceChildren(...matches.map(({ section, index, item, snippet }) =>
+        h("div", { class: "match" }, h("div", { class: "match-section" }, () => sectionName(section)),
+          itemElement(item, textLoad(key, section, index), { query, snippet }))),
+      ...(matches.length ? [] : [note(() => t("noMatches"))]), ...(more ? [note(() => t("moreMatches"))] : []));
     } catch (error) {
-      if (version === this.version) this.element.replaceChildren(h("p", { class: "section-note" }, (error as Error).message));
+      if (mine === this.searches) results.replaceChildren(note((error as Error).message));
+    }
+  }
+
+  /** 换成一段说明或别的内容。 */
+  message(...content: Node[]) {
+    this.version++;
+    this.key = undefined;
+    this.blocks.clear();
+    this.toggleSearch(false);
+    this.body.replaceChildren(...content);
+    this.element.scrollTop = 0;
+  }
+
+  /** 显示一次请求。正在看的就是它时只更新有变化的部分，看到的位置不动。 */
+  async show(key: string) {
+    const version = ++this.version;
+    let content;
+    try {
+      content = await ask({ type: "detail", key }, "detail");
+    } catch (error) {
+      if (version === this.version && key !== this.key) this.message(note((error as Error).message));
       return;
     }
     if (version !== this.version) return;
-    const sections = h("div", {}, ...detail.sections.map(section => sectionElement(row.key, section, this.opened)));
-    const results = h("div", { class: "results", hidden: "" });
-    const input = h("input", { type: "text", placeholder: () => t("search"), "aria-label": () => t("search"), spellcheck: "false" });
-    const clear = h("button", { class: "button", type: "button", "aria-label": () => t("close"), hidden: "" }, icon("clear"));
-    let timer = 0;
-    let latest = 0;
-    const search = async () => {
-      const query = input.value.trim();
-      const mine = ++latest;
-      clear.hidden = !input.value;
-      results.hidden = !query;
-      sections.hidden = !!query;
-      if (!query) return results.replaceChildren();
-      results.replaceChildren(note(() => t("searching")));
-      try {
-        const { matches, more } = await ask({ type: "search", key: row.key, query }, "found");
-        if (mine !== latest) return;
-        results.replaceChildren(...matches.map(({ section, index, item, snippet }) =>
-          h("div", { class: "match" }, h("div", { class: "match-section" }, () => sectionName(section)),
-            itemElement(item, text(row.key, section, index), { query, snippet }))),
-        ...(matches.length ? [] : [note(() => t("noMatches"))]), ...(more ? [note(() => t("moreMatches"))] : []));
-      } catch (error) {
-        if (mine === latest) results.replaceChildren(note((error as Error).message));
+    const parts = this.parts(content);
+    if (key === this.key) {
+      for (const [name, value, make] of parts) {
+        const old = this.blocks.get(name)!;
+        const data = JSON.stringify(value);
+        if (old.data === data) continue;
+        if (old.grow?.(content)) old.data = data;
+        else {
+          const block = make();
+          old.element.replaceWith(block.element);
+          this.blocks.set(name, { ...block, data });
+        }
       }
+      return;
+    }
+    const blocks = parts.map(([name, value, make]) => [name, { ...make(), data: JSON.stringify(value) }] as const);
+    // 等直接显示的正文读到再换上，翻看时不闪动。
+    await Promise.all(blocks.map(([, { ready }]) => ready));
+    if (version !== this.version) return;
+    this.key = key;
+    this.blocks.clear();
+    for (const [name, block] of blocks) this.blocks.set(name, block);
+    this.body.replaceChildren(...blocks.map(([, { element }]) => element));
+    this.element.scrollTop = this.position = 0;
+    if (this.query.value.trim()) void this.runSearch();
+  }
+
+  /** 从上到下的各块：名字、决定要不要更新的数据、建法。 */
+  private parts(content: Content): [string, unknown, () => Block][] {
+    const { row, added, changes } = content;
+    const history = page(content, "history");
+    return [
+      ["tags", row, () => ({ element: h("div", { class: "tags" }, ...tags(row)) })],
+      ["timing", row, () => ({ element: timing(row) })],
+      ["input", row, () => ({ element: input(row) })],
+      ["output", [row.state, page(content, "output")], () => output(content)],
+      ["added", [added, history], () => addedBlock(row.key, added, history)],
+      ["full", [changes, REQUEST.map(name => page(content, name))], () => ({ element: this.full(content) })],
+      ["raw", page(content, "raw"), () => this.records(content)],
+    ];
+  }
+
+  private fold(name: Fold, title: () => string, aside: Node[], fill: () => Node[]) {
+    const { opened } = this;
+    const body = h("div", { class: "fold-body" });
+    const head = h("button", { class: "fold-head", type: "button" }, icon("chevron"), h("span", { class: "fold-name" }, title), ...aside);
+    let filled = false;
+    const apply = () => {
+      const open = opened.has(name);
+      head.setAttribute("aria-expanded", String(open));
+      body.hidden = !open;
+      if (open && !filled) body.append(...fill());
+      filled ||= open;
     };
-    input.addEventListener("input", () => {
-      clearTimeout(timer);
-      timer = window.setTimeout(() => void search(), 250);
+    head.addEventListener("click", () => {
+      if (!opened.delete(name)) opened.add(name);
+      apply();
     });
-    clear.addEventListener("click", () => { input.value = ""; void search(); input.focus(); });
-    this.element.replaceChildren(stats(detail.row), h("div", { class: "search" }, icon("search"), input, clear), results, sections);
+    apply();
+    return h("section", { "data-section": name }, h("h3", {}, head), body);
+  }
+
+  private full(content: Content) {
+    const { row: { key }, changes } = content;
+    const changed = () => h("span", { class: "tag" }, () => t("changed"));
+    const parts = REQUEST.map(name => {
+      const first = page(content, name);
+      const title = () => sectionName(name);
+      if (!first.total && first.notes.includes("absent")) {
+        return h("section", { "data-section": name }, h("h3", { class: "absent" }, h("span", { class: "fold-name" }, title), h("span", {}, () => noteText("absent"))));
+      }
+      return this.fold(name, title, [countText(first.total), ...(name !== "history" && changes[name] === "changed" ? [changed()] : [])],
+        () => [...first.notes.map(each => note(() => noteText(each))), new Items(key, first).element]);
+    });
+    return this.fold("full", () => t("full"), Object.values(changes).includes("changed") ? [changed()] : [], () => parts);
+  }
+
+  private records(content: Content): Block {
+    let latest = page(content, "raw");
+    let count = countText(latest.total);
+    let items: Items | undefined;
+    const element = this.fold("raw", () => sectionName("raw"), [count], () => [(items = new Items(content.row.key, latest)).element]);
+    return { element, grow(content) {
+      latest = page(content, "raw");
+      if (items && !items.grow(latest)) return false;
+      const old = count;
+      old.replaceWith(count = countText(latest.total));
+      return true;
+    } };
   }
 
   async raw(source: number, file: number) {
-    const version = ++this.version;
     const items = h("div", { class: "items" });
-    this.element.replaceChildren(items);
     let end = 0;
-    const load = async () => {
+    const more = link(() => t("next"), async () => {
       const page = await ask({ type: "lines", source, file, from: end }, "lines");
-      if (version !== this.version) return;
       items.append(...page.items.map((item, index) => {
         const line = page.from + index;
         return itemElement({ ...item, name: `${line + 1} ${item.name ?? ""}` }, from => ask({ type: "line", source, file, line, from }, "text"));
       }));
       end += page.items.length;
-      more.disabled = false;
       more.hidden = end >= page.total;
-    };
-    const more = link(() => t("next"), load);
-    this.element.append(more);
-    await load().catch(error => this.element.replaceChildren(note((error as Error).message)));
+    });
+    this.message(items, more);
+    more.click();
   }
 }
 
-export const title = (row: RequestRow) => h("div", { class: "title" }, h("span", { class: "name" }, () => row.model ?? t("unknownModel")),
-  h("span", { class: "when" }, () => row.at === undefined ? t("noTime") : `${day(row.at)} ${clock(row.at)}`));
+function output(content: Content): Block {
+  const items = new Items(content.row.key, page(content, "output"));
+  const notes = h("div");
+  const explain = ({ row, sections }: Content) => {
+    const { notes: found, items: shown } = sections.find(({ name }) => name === "output")!;
+    const hidden = shown.some(({ kind, size }) => kind === "thinking" && !size);
+    const all = new Set([...found, ...(hidden ? ["encrypted" as const] : [])]);
+    notes.replaceChildren(...[...all].map(each => note(() => each === "noReply" && row.state === "open" ? t("stateOpen") : noteText(each))));
+  };
+  explain(content);
+  return {
+    element: h("section", { "data-section": "output" }, h("h3", {}, () => sectionName("output")), items.element, notes), ready: items.ready,
+    grow(content) {
+      if (!items.grow(page(content, "output"))) return false;
+      explain(content);
+      return true;
+    },
+  };
+}
+
+function addedBlock(key: string, added: Added, history: SectionPage): Block {
+  const element = h("section", { "data-section": "added" }, h("h3", {}, () => t("added"), added.status === "added" && countText(history.total - added.from)));
+  return { element, ready: addedContent(key, added, history).then(content => element.append(...content), error => element.append(note((error as Error).message))) };
+}

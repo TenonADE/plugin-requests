@@ -1,136 +1,153 @@
 // 面板入口：请求列表和所选请求的内容，窄时一次显示一页。
 import type {} from "@tenonade/protocol/panel";
 import type { RequestRow, ToPage } from "../messages.ts";
-import { receive, send } from "./channel.ts";
-import { Detail, title } from "./detail.ts";
+import { ask, receive, send } from "./channel.ts";
+import { Detail } from "./detail.ts";
 import { h, icon, translate } from "./dom.ts";
-import { clock, count, day, duration, harnessNames, t, tokens } from "./text.ts";
+import { RequestList } from "./list.ts";
+import { clock, day, harnessNames, t, type TextKey } from "./text.ts";
 
 type List = Extract<ToPage, { type: "list" }>;
 
 const panel = window.tenonPanel;
 const PAGE = 100;
-const list = h("div", { class: "list", role: "listbox", "aria-label": () => t("requests") });
+const list = new RequestList(select);
 const foot = h("div", { class: "foot" });
 const heading = h("div", { class: "heading" });
-const back = h("button", { class: "button back", type: "button", title: () => t("back"), "aria-label": () => t("back") }, icon("back"));
+const button = (name: "back" | "left" | "right", label: TextKey) =>
+  h("button", { class: `button ${name}`, type: "button", title: () => t(label), "aria-label": () => t(label) }, icon(name));
+const back = button("back", "back");
+const earlier = button("left", "earlierRequest");
+const later = button("right", "laterRequest");
 const detail = new Detail();
-const rows = new Map<string, HTMLElement>();
+const tools = h("div", { class: "tools", hidden: "" }, earlier, later, detail.find);
+const nav = h("nav", {}, list.element, foot);
 let current: List | undefined;
+let pending: RequestRow[] = [];
 let status: "reading" | "remote" | undefined = "reading";
 let limit = PAGE;
 let selected: string | undefined;
 /** 选中的那次请求显示时的内容，进行中的请求有变化时重新读。 */
 let shown = "";
+/** 每次改看别的内容都加一，先前的跳转不再生效。 */
+let visit = 0;
 
-document.body.append(h("nav", {}, list, foot), h("main", {}, h("header", {}, back, heading), detail.element));
+document.body.append(nav, h("main", {}, h("header", {}, back, heading, tools), detail.search, detail.element));
 
-function message(title: string, description = "") {
-  return h("div", { class: "note" }, h("p", {}, title), description && h("p", { class: "note-detail" }, description));
-}
-
-function describe(row: RequestRow) {
-  if (row.input === undefined) return row.state === "open" ? "" : t("noTokens");
-  const parts = [`${t("input")} ${tokens(row.input)}`];
-  if (row.cacheRead) parts.push(`${t("cacheRead")} ${tokens(row.cacheRead)}`);
-  if (row.output !== undefined) parts.push(`${t("output")} ${tokens(row.output)}`);
-  if (row.calls) parts.push(`${row.calls} ${t("calls")}`);
-  return parts.join(" · ");
-}
-
-function rowElement(row: RequestRow) {
-  const tag = (text: string, tone = "") => h("span", { class: "tag " + tone }, text);
-  const element = h("button", { class: "row", type: "button", role: "option", "aria-selected": String(row.key === selected) },
-    h("span", { class: "row-top" }, h("span", { class: "time" }, row.at === undefined ? "–" : clock(row.at)),
-      h("span", { class: "model" }, row.model ?? harnessNames[row.harness]),
-      row.compact && tag(t("compact")), row.subagent && tag(t("subagent")),
-      row.state === "failed" && tag(t("stateFailed"), "error"), row.state === "open" && tag(t("stateOpen"), "running"),
-      row.ms !== undefined && h("span", { class: "ms" }, duration(row.ms))),
-    h("span", { class: "row-bottom" }, describe(row)));
-  element.addEventListener("click", () => select(row.key));
-  return element;
+function message(title: () => string, description?: () => string, ...rest: Node[]) {
+  return h("div", { class: "note" }, h("p", {}, title), description && h("p", { class: "note-detail" }, description), ...rest);
 }
 
 function show(view: "list" | "detail") {
+  // 用键盘操作时，焦点跟到换上的那一页。
+  const moved = document.hasFocus() && document.activeElement !== document.body;
   document.body.dataset.view = view;
+  if (!moved) return;
+  if (view === "list") list.focus();
+  else if (getComputedStyle(nav).visibility === "hidden" && nav.contains(document.activeElement)) back.focus();
+}
+
+function title(row: RequestRow) {
+  const { at, model } = row;
+  heading.replaceChildren(h("div", { class: "when" }, () => at === undefined ? t("noTime") : `${day(at)} ${clock(at)}`),
+    h("div", { class: "name" }, model ?? (() => t("unknownModel"))));
+}
+
+const position = () => current?.rows.findIndex(({ key }) => key === selected) ?? -1;
+
+/** 到头时按钮会禁用，焦点交给另一个。 */
+function pager() {
+  const at = position();
+  const focused = document.activeElement;
+  earlier.disabled = at <= 0;
+  later.disabled = at < 0 || at === current!.rows.length - 1;
+  if (focused === earlier && earlier.disabled) later.focus();
+  if (focused === later && later.disabled) earlier.focus();
 }
 
 function select(key: string) {
   const row = current?.rows.find(row => row.key === key);
-  if (!row) return;
+  if (!row) return false;
+  visit++;
   selected = key;
   shown = JSON.stringify(row);
-  for (const [other, element] of rows) element.setAttribute("aria-selected", String(other === key));
-  heading.replaceChildren(title(row));
+  list.select(key);
+  title(row);
+  tools.hidden = false;
+  pager();
   show("detail");
-  void detail.show(row);
+  void detail.show(key);
   panel.update({ state: { selected: key } });
+  return true;
+}
+
+function step(by: number) {
+  const row = current?.rows[position() + by];
+  if (row && select(row.key)) list.reveal("nearest");
+}
+
+/** 不看某一次请求时，内容区换成别的。 */
+function leave() {
+  visit++;
+  selected = undefined;
+  list.select(undefined);
+  heading.replaceChildren();
+  tools.hidden = true;
+}
+
+function pick() {
+  leave();
+  detail.message(message(() => t("pick")));
+  show("list");
 }
 
 function raw(source: number, file: number, name: string) {
-  selected = undefined;
-  for (const element of rows.values()) element.setAttribute("aria-selected", "false");
-  heading.replaceChildren(h("div", { class: "title" }, h("span", { class: "name" }, () => t("rawRecords")), h("span", { class: "when" }, name)));
+  leave();
+  heading.replaceChildren(h("div", { class: "when" }, () => t("rawRecords")), h("div", { class: "name" }, name));
   show("detail");
   void detail.raw(source, file);
 }
 
-function render() {
-  rows.clear();
-  if (status === "remote") {
-    document.body.dataset.empty = "";
-    foot.replaceChildren();
-    return list.replaceChildren(message(t("remote"), t("remoteDesc")));
-  }
-  if (!current) return list.replaceChildren(message(t("reading")));
-  const { sources, total, remoteRuns } = current;
+function emptyMessage({ sources, remoteRuns }: List) {
+  if (!sources.length) return remoteRuns ? message(() => t("remote"), () => t("remoteDesc")) : message(() => t("empty"), () => t("emptyDesc"));
   const files = sources.flatMap(({ files }) => files);
-  const older = h("button", { class: "link", type: "button" }, t("older"));
+  if (!files.length) return message(() => t("noFile"), () => t("noFileDesc"));
+  return message(() => t(files.some(({ lines }) => lines) ? "unreadable" : "empty"));
+}
+
+function render() {
+  document.body.toggleAttribute("data-empty", !current?.total);
+  if (status === "remote") {
+    foot.replaceChildren();
+    return list.render([], false, message(() => t("remote"), () => t("remoteDesc")));
+  }
+  if (!current) return list.render([], false, message(() => t("reading")));
+  const { rows, sources, total, remoteRuns } = current;
+  const more = rows.length < total;
+  const older = h("button", { class: "link", type: "button" }, () => t("older"));
   older.addEventListener("click", () => {
     limit += PAGE * 3;
     older.disabled = true;
     void send({ type: "list", limit });
   });
-  const elements: HTMLElement[] = [];
-  let date = "";
-  // 最新的在最上面。
-  for (const row of current.rows.toReversed()) {
-    const next = row.at === undefined ? date : day(row.at);
-    if (next !== date) elements.push(h("div", { class: "date" }, date = next));
-    const element = rowElement(row);
-    rows.set(row.key, element);
-    elements.push(element);
-  }
-  if (current.rows.length < total) elements.push(older);
-  if (!total) {
-    if (!sources.length) elements.push(remoteRuns ? message(t("remote"), t("remoteDesc")) : message(t("empty"), t("emptyDesc")));
-    else elements.push(files.length ? message(files.some(({ lines }) => lines) ? t("unreadable") : t("empty")) : message(t("noFile"), t("noFileDesc")));
-  }
-  const { scrollTop } = list;
-  list.replaceChildren(...elements);
-  list.scrollTop = scrollTop;
-
-  if (total) document.body.removeAttribute("data-empty");
-  else document.body.dataset.empty = "";
-  foot.replaceChildren(...(total && remoteRuns ? [h("p", {}, t("someRemote"))] : []),
+  list.render(rows, more, ...(more ? [older] : []), ...(total ? [] : [emptyMessage(current)]));
+  foot.replaceChildren(...(total && remoteRuns ? [h("p", {}, () => t("someRemote"))] : []),
     ...sources.flatMap((source, index) => source.files.map(({ name, lines, bad }, file) => {
       const button = h("button", { class: "file", type: "button", title: name }, icon("lines"),
-        h("span", { class: "file-name" }, file ? name : `${harnessNames[source.harness]} ${t("rawRecords")}`),
-        h("span", { class: bad ? "bad" : "" }, bad ? `${count(bad)} ${t("badLines")}` : `${count(lines)} ${t("lines")}`));
+        h("span", { class: "file-name" }, file ? name : () => `${harnessNames[source.harness]} · ${t("rawRecords")}`),
+        h("span", { class: bad ? "bad" : "" }, () => bad ? t("badLines", bad) : t("lines", lines)));
       button.addEventListener("click", () => raw(index, file, name));
       return button;
     })));
 }
 
-back.addEventListener("click", () => show("list"));
-list.addEventListener("keydown", event => {
-  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-  const all = [...rows.values()];
-  const next = all[all.indexOf(document.activeElement as HTMLElement) + (event.key === "ArrowDown" ? 1 : -1)];
-  if (!next) return;
-  event.preventDefault();
-  next.focus();
+back.addEventListener("click", () => {
+  if (!selected) return pick();
+  visit++;
+  show("list");
 });
+earlier.addEventListener("click", () => step(-1));
+later.addEventListener("click", () => step(1));
 
 panel.onMessage(payload => {
   const message = payload as object as ToPage;
@@ -139,15 +156,43 @@ panel.onMessage(payload => {
     return render();
   }
   if (message.type !== "list") return receive(message);
+  if (message.more) {
+    pending.push(...message.rows);
+    return;
+  }
+  if (pending.length) {
+    message.rows = pending.concat(message.rows);
+    pending = [];
+  }
+  limit = Math.max(limit, message.rows.length);
   status = undefined;
   current = message;
   render();
   const row = message.rows.find(row => row.key === selected);
   if (row && !shown) select(row.key);
-  else if (row && shown !== JSON.stringify(row)) {
+  else if (row) {
+    pager();
+    if (shown === JSON.stringify(row)) return;
     shown = JSON.stringify(row);
-    void detail.show(row);
+    title(row);
+    void detail.show(row.key);
   }
+});
+
+panel.onOpen(async target => {
+  if (target.type !== "request") return;
+  leave();
+  const mine = visit;
+  detail.message(message(() => t("locating")));
+  show("detail");
+  const found = await ask({ type: "locate", target }, "located").catch(() => undefined);
+  // 期间又打开了别的请求，或者用户自己选了一条。
+  if (mine !== visit) return;
+  if (status === "remote") return show("list");
+  if (found?.key && select(found.key)) return list.reveal("center");
+  const all = h("button", { class: "link", type: "button" }, () => t("showList"));
+  all.addEventListener("click", pick);
+  detail.message(found ? message(() => t("notLocated"), () => t("notLocatedDesc"), all) : message(() => t("failed"), undefined, all));
 });
 
 let { locale } = panel.environment;
@@ -155,16 +200,15 @@ panel.onEnvironment(environment => {
   // 深浅和主题由 CSS 处理。
   if (environment.locale === locale) return;
   ({ locale } = environment);
-  render();
   translate();
 });
 
-show("list");
-detail.clear();
+pick();
 render();
+const started = visit;
 const { state } = await panel.ready;
 const saved = (state as { selected?: string } | undefined)?.selected;
-if (saved && !selected) {
+if (saved && visit === started) {
   selected = saved;
   select(saved);
 }
