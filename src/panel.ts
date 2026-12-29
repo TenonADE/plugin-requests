@@ -125,6 +125,11 @@ export class Panel {
         all.push({ at, listed });
       }
     });
+    if (this.listed.length) {
+      // 新请求只扩展列表末尾，不能挤掉已经显示的最早一条。
+      const hidden = Math.max(0, this.listed.length - this.limit);
+      this.limit = Math.max(this.limit, all.length - hidden);
+    }
     this.listed = all.sort((a, b) => a.at - b.at).map(({ listed }) => listed);
     await this.sendList();
   }
@@ -155,7 +160,7 @@ export class Panel {
 
   async receive(message: ToProcess) {
     if (message.type === "list") {
-      this.limit = Math.max(PAGE, message.limit);
+      this.limit = Math.max(this.limit, message.limit);
       await this.updating;
       return this.sendList();
     }

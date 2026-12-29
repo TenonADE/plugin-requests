@@ -179,6 +179,32 @@ test("跳转等待首读，加载范围外的请求，按入库顺序增量补�
   assert.deepEqual(limits, [500, 500, 32, 32]);
 });
 
+test("加载更早的请求后新增两条仍保留原起点，Grok 重写变短时只显示剩余请求", async t => {
+  const write = (count: number) => put(home, ".grok/sessions/work/window/chat_history.jsonl",
+    lines(...Array.from({ length: count }, () => ({ type: "assistant", content: "好" }))));
+  write(110);
+  let rows: RequestRow[] = [];
+  const panel = new Panel({
+    push: async message => { if (message.type === "list") rows = message.rows; },
+    log: error => assert.fail(error),
+    request: async command => command.type === "GetSnapshot"
+      ? { entities: [{ type: "Run", runtimeId: "d:grok:default", nativeSessionId: "window" }] } : { requests: [] },
+  }, { sessionId: "s", cwd: home });
+  t.after(() => panel.close());
+  const refresh = () => panel.receive({ type: "locate", id: 1, target: { type: "request", sessionId: "s", runId: "r", at: 1 } });
+  await refresh();
+  assert.equal(rows.length, 100);
+  await panel.receive({ type: "list", limit: 105 });
+  assert.equal(rows[0]!.key, "0:5");
+  write(112);
+  await refresh();
+  assert.equal(rows[0]!.key, "0:5");
+  assert.equal(rows.at(-1)!.key, "0:111");
+  write(3);
+  await refresh();
+  assert.deepEqual(rows.map(row => row.key), ["0:0", "0:1", "0:2"]);
+});
+
 test("主线与子 Agent 只匹配各自的用量，计时不全不推算速度", async () => {
   const source = await open("claude", CLAUDE);
   const record = (at: number, extra: Partial<UsageRequest>) => usage(at, { model: "claude-demo",
