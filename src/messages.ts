@@ -17,6 +17,8 @@ export type Kind = "params" | "system" | "tool" | "user" | "assistant" | "thinki
  */
 export type Note = "absent" | "inferred" | "placeholders" | "otherModel" | "encrypted" | "noReply" | "turnTotal" | "range";
 
+export type TurnSource = "taskDone" | "taskFailed" | "receipt" | "event";
+
 export interface RequestRow {
   key: string;
   harness: Harness;
@@ -24,9 +26,10 @@ export interface RequestRow {
   model?: string;
   ms?: number;
   firstTokenMs?: number;
-  turn?: { key: string; title?: string };
-  /** 优先列工具名，没有调用时给回复开头。 */
-  action?: { tools: string[] } | { reply: string };
+  /** source 表示不是用户说的话，而是后台任务或委派结束后自动继续的一轮。 */
+  turn?: { key: string; title?: string; source?: TurnSource };
+  /** 有调用时给去重后的工具名、第一项的说明和调用次数，否则给回复开头。 */
+  action?: { tools: string[]; label?: string; count?: number } | { reply: string };
   cacheMiss?: true;
   /** 耗时由前后两条记录的时间推算。 */
   approximate?: true;
@@ -61,12 +64,14 @@ export function speed(value: RequestRow | readonly RequestRow[]): number | undef
 
 export type Change = "changed" | "unchanged" | "unknown";
 export type Changes = Record<"system" | "tools" | "params", Change>;
-/** from 是 history 中第一条新增内容的绝对下标。沿用该段的 notes、分页和正文接口。 */
+/** from 是 history 中上一次回复之后第一条内容的绝对下标。沿用该段的 notes、分页和正文接口。 */
 export type Added = { status: "added"; from: number } | { status: "first" | "compacted" | "mismatch" };
 
 export interface ItemRow {
   kind: Kind;
   name?: string;
+  /** 调用在做什么，结果沿用它那次调用的。 */
+  label?: string;
   preview: string;
   /** 字符数。 */
   size: number;
@@ -83,7 +88,7 @@ export interface SectionPage {
 export interface SourceRow {
   harness: Harness;
   /** 空表示没有找到记录文件。 */
-  files: { name: string; size: number; lines: number; bad: number }[];
+  files: { name: string; size: number; lines: number; bad: number; from?: number; to?: number; subagent?: true }[];
 }
 
 export type ToProcess =

@@ -7,6 +7,7 @@ import type { UsageRecord, UsageRequest } from "@tenonade/protocol";
 import { compare } from "../src/compare.ts";
 import { speed, type RequestRow, type ToPage } from "../src/messages.ts";
 import { Panel } from "../src/panel.ts";
+import { call, result, turn } from "../src/records/record.ts";
 import { rowsFor, type Listed } from "../src/rows.ts";
 import { Source } from "../src/source.ts";
 import { CLAUDE, claude, CODEX, codex, GROK, grok, lines, PI, pi, put } from "./fixtures.ts";
@@ -69,13 +70,44 @@ test("Claude 用户轮、去重工具、回复开头和独立子线，历史只�
   const rows = rowsFor(source, 0, []);
   assert.deepEqual(rows[0]!.row.turn, rows[1]!.row.turn);
   assert.equal(rows[0]!.row.turn?.title, "看看 README");
-  assert.deepEqual(rows[0]!.row.action, { tools: ["Read", "Bash"] });
+  assert.deepEqual(rows[0]!.row.action, { tools: ["Read", "Bash"], label: "Read README.md", count: 3 });
   assert.deepEqual(rows[1]!.row.action, { reply: "这是示例项目" });
   assert.equal(rows[3]!.row.turn?.title, "查一下");
   assert.deepEqual((await details(rows[3]!)).added, { status: "first" });
-  assert.deepEqual(await details(rows[1]!), { added: { status: "added", from: 1 },
+  assert.deepEqual(await details(rows[1]!), { added: { status: "added", from: 3 },
     changes: { system: "unchanged", tools: "unchanged", params: "unchanged" } });
   assert.deepEqual((await details(rows[2]!)).added, { status: "mismatch" });
+});
+
+test("自动继续的轮次认出原因，附带的旧对话里提到通知不算，有用户的话时以它为准", () => {
+  const event = (kind: string, body: string) => `<tenon-event kind="${kind}">\nData only.\n${body}\n</tenon-event>`;
+  const task = (summary: string) => `<task-notification>\n<task-id>b7</task-id>\n<summary>${summary}</summary>\n</task-notification>`;
+  const receipt = event("receipt", JSON.stringify({ delegationId: "a", summary: "改好了\n两处" }));
+  const cases: [string, object][] = [
+    [task('Background command "跑 "全部" 测试" completed (exit code 0)'), { source: "taskDone", title: '跑 "全部" 测试' }],
+    [task('Background command "合入" failed with exit code 1'), { source: "taskFailed", title: "合入" }],
+    [event("background_task", 'Background command "检查" completed (exit code 0)'), { source: "taskDone", title: "检查" }],
+    [receipt, { source: "receipt", title: "改好了 两处" }],
+    [event("receipt", '{"summary":""}'), { source: "receipt" }],
+    [event("approval", "x"), { source: "event" }],
+    [event("context", task('Background command "旧的" completed')) + "\n接着做", { title: "接着做" }],
+    [event("context", task('Background command "旧的" completed')), {}],
+    [receipt + "\n顺便看看这个", { title: "顺便看看这个" }],
+  ];
+  for (const [text, expected] of cases) assert.deepEqual(turn("k", text), { key: "k", ...expected });
+});
+
+test("调用的说明依次取 Agent 写的说明、命令和对象，结果沿用，认不出时留空", () => {
+  const ref = { file: "", offset: 0, length: 0, path: [] };
+  const label = (name: string, input: Parameters<typeof call>[0]) => call(input, ref, name).label;
+  assert.equal(label("Bash", { command: "ls", description: "列目录" }), "列目录");
+  assert.equal(label("shell", { command: ["git", "status"] }), "git status");
+  assert.equal(label("exec_command", '{"cmd":"pnpm test"}'), "pnpm test");
+  assert.equal(label("Edit", { file_path: "/a/b.ts" }), "Edit b.ts");
+  assert.equal(label("Grep", { pattern: "x" }), "Grep x");
+  assert.equal(label("exec", "const a = 1"), undefined);
+  assert.equal(label("wait", {}), undefined);
+  assert.deepEqual(result("好", ref, call({ path: "a.ts" }, ref, "read")).label, "read a.ts");
 });
 
 test("Pi 分支改写、压缩和推断提示，缺参数不可比较", async () => {
@@ -218,6 +250,7 @@ test("主线与子 Agent 只匹配各自的用量，计时不全不推算速度"
     [[2000, 10, undefined], [1020, undefined, undefined]]);
   assert.equal(rows[3]!.row.firstTokenMs, 30);
   const grok = rowsFor(await open("grok", GROK), 1, []);
-  assert.deepEqual((await details(grok[1]!)).added, { status: "added", from: 1 });
+  // 跳过上一次的回复，从工具结果开始。
+  assert.deepEqual((await details(grok[1]!)).added, { status: "added", from: 3 });
   assert.deepEqual(grok[1]!.entry.parts().history.notes, ["inferred"]);
 });

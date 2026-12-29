@@ -25,7 +25,7 @@ export interface Host {
 
 const identity = ({ runId, request }: UsageRecord) => JSON.stringify([runId, request]);
 
-const rowOf = ({ kind, name, preview, size }: Item): ItemRow => ({ kind, name, preview, size });
+const rowOf = ({ kind, name, label, preview, size }: Item): ItemRow => ({ kind, name, label, preview, size });
 
 export class Panel {
   private readonly host: Host;

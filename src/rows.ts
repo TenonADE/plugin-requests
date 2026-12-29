@@ -11,13 +11,9 @@ export interface Listed {
 }
 
 function action(output: Item[]): RequestRow["action"] {
-  const tools = new Set<string>();
-  let reply: string | undefined;
-  for (const item of output) {
-    if (item.kind === "call" && item.name) tools.add(item.name);
-    if (item.kind === "assistant" && item.preview) reply ??= item.preview.slice(0, 80);
-  }
-  if (tools.size) return { tools: [...tools] };
+  const calls = output.filter(({ kind, name }) => kind === "call" && name);
+  if (calls.length) return { tools: [...new Set(calls.map(({ name }) => name!))], label: calls[0]!.label, count: calls.length };
+  const reply = output.find(({ kind, preview }) => kind === "assistant" && preview)?.preview.slice(0, 80);
   if (reply) return { reply };
 }
 
