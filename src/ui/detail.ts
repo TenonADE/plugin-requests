@@ -1,5 +1,5 @@
 // 一次请求的内容。“这次请求”看数字、回复和新增内容，“完整内容”逐段看发送的全部，手机没有后者。也用来显示整份原始记录。
-import type { Added, Reply, Section, SectionPage } from "../messages.ts";
+import { addedFrom, type Added, type Reply, type Section, type SectionPage } from "../messages.ts";
 import { ask } from "./channel.ts";
 import { h, icon } from "./dom.ts";
 import { itemElement, Items, link, note, textLoad } from "./items.ts";
@@ -16,8 +16,8 @@ const page = ({ sections }: Content, name: Section) => sections.find(section => 
 const countText = (total: number) => h("span", { class: "section-count" }, () => t("items", total));
 
 async function addedContent(key: string, added: Added, history: SectionPage) {
-  if (added.status !== "added") return [note(() => comparison(added.status as Exclude<Added["status"], "added">))];
-  const { from } = added;
+  const from = addedFrom(added);
+  if (from === undefined) return [note(() => comparison(added.status as "compacted" | "mismatch"))];
   if (from >= history.total) return [note(() => t("nothingAdded"))];
   // history 的首页从末尾取，新增内容可能从更早的地方开始。
   const first = from >= history.from ? { ...history, from, items: history.items.slice(from - history.from) }
@@ -260,6 +260,7 @@ function output(content: Content): Block {
 }
 
 function addedBlock(key: string, added: Added, history: SectionPage): Block {
-  const element = h("section", { "data-section": "added" }, h("h3", {}, () => t("added"), added.status === "added" && countText(history.total - added.from)));
+  const from = addedFrom(added);
+  const element = h("section", { "data-section": "added" }, h("h3", {}, () => t("added"), from !== undefined && countText(history.total - from)));
   return { element, ready: addedContent(key, added, history).then(content => element.append(...content), error => element.append(note((error as Error).message))) };
 }

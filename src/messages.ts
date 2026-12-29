@@ -17,7 +17,7 @@ export type Kind = "params" | "system" | "tool" | "user" | "assistant" | "thinki
  */
 export type Note = "absent" | "inferred" | "placeholders" | "otherModel" | "encrypted" | "noReply" | "turnTotal" | "range";
 
-export type TurnSource = "taskDone" | "taskFailed" | "receipt" | "event";
+export type TurnSource = "taskDone" | "taskFailed" | "receipt" | "approval" | "event";
 
 export interface RequestRow {
   key: string;
@@ -66,6 +66,8 @@ export type Change = "changed" | "unchanged" | "unknown";
 export type Changes = Record<"system" | "tools" | "params", Change>;
 /** from 是 history 中上一次回复之后第一条内容的绝对下标。沿用该段的 notes、分页和正文接口。 */
 export type Added = { status: "added"; from: number } | { status: "first" | "compacted" | "mismatch" };
+/** 新增内容从 history 的哪里开始，第一次请求发出的都是新的。无法比较时返回 undefined。 */
+export const addedFrom = (added: Added) => added.status === "added" ? added.from : added.status === "first" ? 0 : undefined;
 
 export interface ItemRow {
   kind: Kind;

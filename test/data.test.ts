@@ -10,6 +10,7 @@ import { Panel } from "../src/panel.ts";
 import { call, result, turn } from "../src/records/record.ts";
 import { rowsFor, type Listed } from "../src/rows.ts";
 import { Source } from "../src/source.ts";
+import { splitsOf } from "../src/ui/list.ts";
 import { CLAUDE, claude, CODEX, codex, GROK, grok, lines, PI, pi, put } from "./fixtures.ts";
 
 const home = mkdtempSync(join(tmpdir(), "tn-requests-data-"));
@@ -89,12 +90,22 @@ test("自动继续的轮次认出原因，附带的旧对话里提到通知不�
     [event("background_task", 'Background command "检查" completed (exit code 0)'), { source: "taskDone", title: "检查" }],
     [receipt, { source: "receipt", title: "改好了 两处" }],
     [event("receipt", '{"summary":""}'), { source: "receipt" }],
-    [event("approval", "x"), { source: "event" }],
+    [event("approval", "x"), { source: "approval" }],
+    [event("reply", "x"), { source: "event" }],
     [event("context", task('Background command "旧的" completed')) + "\n接着做", { title: "接着做" }],
     [event("context", task('Background command "旧的" completed')), {}],
     [receipt + "\n顺便看看这个", { title: "顺便看看这个" }],
   ];
   for (const [text, expected] of cases) assert.deepEqual(turn("k", text), { key: "k", ...expected });
+});
+
+test("换了原生会话就分隔，只报整轮合计时不写大小，子 Agent 不算", () => {
+  const row = (key: string, more: Partial<RequestRow> = {}): RequestRow => ({ key, harness: "grok", state: "done", ...more });
+  const groups = (...rows: RequestRow[]) => rows.map(row => ({ key: row.key, rows: [row] }));
+  assert.deepEqual([...splitsOf(groups(row("0:a", { input: 9, calls: 3 }), row("2:s", { subagent: true }), row("0:b"), row("1:a", { input: 5, calls: 2 })))],
+    [["1:a", { harness: "grok", same: true }]]);
+  assert.deepEqual([...splitsOf(groups(row("0:a", { input: 9, cacheRead: 1 }), row("1:a", { input: 5 }), row("1:b", { input: 6 }), row("2:a", { harness: "pi", input: 2 })))],
+    [["1:a", { harness: "grok", same: true, sizes: [10, 5] }], ["2:a", { harness: "pi", same: false, sizes: [6, 2] }]]);
 });
 
 test("调用的说明依次取 Agent 写的说明、命令和对象，结果沿用，认不出时留空", () => {

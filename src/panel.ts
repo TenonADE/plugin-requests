@@ -1,7 +1,7 @@
 // 一次打开的面板：找到当前任务用过的原生会话，回答网页的请求，记录有新内容时推送。
 import type { ListUsageRequests, PluginContext, PluginRequestLink, Run, UsageRecord, UsageRequestPage } from "@tenonade/protocol";
 import type { HostRequest } from "@tenonade/protocol/plugin-rpc";
-import { SECTIONS, type Harness, type ItemRow, type Match, type Section, type SectionPage, type ToPage, type ToProcess } from "./messages.ts";
+import { addedFrom, SECTIONS, type Harness, type ItemRow, type Match, type Section, type SectionPage, type ToPage, type ToProcess } from "./messages.ts";
 import type { Entry, Item, Part } from "./records/record.ts";
 import { compare } from "./compare.ts";
 import { rowsFor, type Listed } from "./rows.ts";
@@ -210,7 +210,7 @@ export class Panel {
         const { length } = parts.history.items;
         // 历史从最近的看起，其他段从头看起。
         const sections = message.brief
-          ? [page("history", parts.history, compared.added.status === "added" ? compared.added.from : length), page("output", parts.output, 0)]
+          ? [page("history", parts.history, addedFrom(compared.added) ?? length), page("output", parts.output, 0)]
           : SECTIONS.map(name => page(name, parts[name], name === "history" ? length - PAGE : 0));
         return { type: "detail", id, row, sections, ...compared };
       }

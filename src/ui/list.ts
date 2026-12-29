@@ -1,12 +1,12 @@
 // 请求列表：一轮一行，从旧到新，点开看这一轮的每次请求。
-import { speed, type RequestRow, type TurnSource } from "../messages.ts";
+import { speed, type Harness, type RequestRow, type TurnSource } from "../messages.ts";
 import { h, icon } from "./dom.ts";
 import { tags } from "./stats.ts";
 import { clock, day, duration, harnessNames, minute, percent, plain, rate, t, tokens, toolNames, type TextKey } from "./text.ts";
 
 export interface Group { key: string; rows: RequestRow[]; turn?: RequestRow["turn"] }
 
-const SOURCES: Record<TurnSource, TextKey> = { taskDone: "taskDone", taskFailed: "taskFailed", receipt: "receipt", event: "continued" };
+const SOURCES: Record<TurnSource, TextKey> = { taskDone: "taskDone", taskFailed: "taskFailed", receipt: "receipt", approval: "approval", event: "continued" };
 
 /** 没有轮次的请求各自成一组。 */
 export function groupsOf(rows: RequestRow[]) {
@@ -40,9 +40,31 @@ export function titleOf({ action, model }: RequestRow) {
 
 const input = (row: RequestRow) => (row.input ?? 0) + (row.cacheRead ?? 0) + (row.cacheWrite ?? 0);
 /** 主线请求才占用对话的上下文。按整轮合计的不是某一次的大小。 */
-const sized = (rows: RequestRow[]) => rows.filter(row => !row.subagent && !row.compact && row.input !== undefined && (row.calls ?? 1) === 1);
+const mainline = (rows: RequestRow[]) => rows.filter(row => !row.subagent && !row.compact);
+const sized = (rows: RequestRow[]) => mainline(rows).filter(row => row.input !== undefined && (row.calls ?? 1) === 1);
 /** 键的开头是原生会话的序号。 */
 const source = (row: RequestRow) => row.key.split(":", 1)[0];
+
+/** 换了原生会话的组，写明前后的上下文大小。有的 Agent 只报整轮合计，这时没有大小。 */
+export function splitsOf(groups: Group[]) {
+  const splits = new Map<string, { harness: Harness; same: boolean; sizes?: [number, number] }>();
+  let last: RequestRow | undefined;
+  let size: number | undefined;
+  for (const { key, rows } of groups) {
+    const main = mainline(rows);
+    const first = main[0];
+    if (!first) continue;
+    const known = sized(rows);
+    if (last && source(first) !== source(last)) {
+      splits.set(key, { harness: first.harness, same: first.harness === last.harness,
+        ...(size !== undefined && known.length > 0 && { sizes: [size, input(known[0]!)] }) });
+      size = undefined;
+    }
+    last = main.at(-1);
+    if (known.length) size = input(known.at(-1)!);
+  }
+  return splits;
+}
 
 /** 从第一次请求发出到最后一次回复结束。 */
 function elapsed(rows: RequestRow[]) {
@@ -174,18 +196,14 @@ export class RequestList {
       };
     };
     const dated = dates();
-    let previous: RequestRow | undefined;
+    const splits = splitsOf(groups);
     for (const group of groups) {
-      const main = sized(group.rows);
-      const first = main[0];
       list.append(...dated(group.rows[0]!));
-      if (first && previous && source(first) !== source(previous)) {
-        const [from, to] = [tokens(input(previous)), tokens(input(first))];
-        const { harness } = first;
-        const same = harness === previous.harness;
-        list.append(h("div", { class: "split" }, () => `${same ? t("tidied") : t("switched", harnessNames[harness])} · ${from} → ${to}`));
+      const split = splits.get(group.key);
+      if (split) {
+        const { harness, same, sizes } = split;
+        list.append(h("div", { class: "split" }, () => (same ? t("tidied") : t("switched", harnessNames[harness])) + (sizes ? ` · ${sizes.map(tokens).join(" → ")}` : "")));
       }
-      previous = main.at(-1) ?? previous;
       const common = commonModel(group.rows);
       const body = h("div", { class: "group-body" });
       // 跨过零点的一轮在里面另写日期，收起时不影响下一轮。

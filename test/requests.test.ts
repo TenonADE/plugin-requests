@@ -234,6 +234,11 @@ test("面板：合并快照和用量记录里的会话，按时间列出，能�
   const brief = await ask({ type: "detail", key: "0:r2", brief: true }, "detail");
   assert.deepEqual(brief.added, detail.added);
   assert.deepEqual(brief.sections.map(({ name, from, total, items }) => [name, from, total, items.length]), [["history", 3, 5, 2], ["output", 0, 1, 1]]);
+  // 第一次请求发出的都算新增。
+  const first = await ask({ type: "detail", key: "0:r1", brief: true }, "detail");
+  assert.equal(first.added.status, "first");
+  assert.deepEqual([first.sections[0]!.from, first.sections[0]!.items.length], [0, first.sections[0]!.total]);
+  assert.ok(first.sections[0]!.items.length);
   const { matches } = await ask({ type: "search", key: "0:r2", query: "示例" }, "found");
   assert.deepEqual(matches.map(({ section, index }) => [section, index]), [["history", 3], ["output", 0]]);
   assert.equal((await ask({ type: "lines", source: 0, file: 0, from: 1 }, "lines")).items[0]!.name, "api-request-shape");

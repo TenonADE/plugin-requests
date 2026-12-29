@@ -36,7 +36,8 @@ function notice(text: string): { source: TurnSource; title?: string } | undefine
   if (task) return { source: /" failed\b/u.test(task) ? "taskFailed" : "taskDone", ...named(task.match(/"([\s\S]+)"/u)?.[1] ?? task) };
   const receipt = text.match(/<tenon-event kind="receipt">\n[^\n]*\n(\{.*\})/u)?.[1];
   if (receipt) return { source: "receipt", ...named(string(object(parsed(receipt)).summary)) };
-  return /<tenon-event kind="(result|approval|plugin|reply|topic_result)">/u.test(text) ? { source: "event" } : undefined;
+  if (text.includes('<tenon-event kind="approval">')) return { source: "approval" };
+  return /<tenon-event kind="(result|plugin|reply|topic_result)">/u.test(text) ? { source: "event" } : undefined;
 }
 
 export function turn(key: string, content: Json | undefined): NonNullable<RequestRow["turn"]> {

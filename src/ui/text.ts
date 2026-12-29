@@ -1,5 +1,5 @@
 // 界面文字。
-import type { Added, Harness, Kind, Note, Section } from "../messages.ts";
+import type { Harness, Kind, Note, Section } from "../messages.ts";
 
 /** {} 换成传入的值。英文用 | 分开单数和复数。 */
 const zh = {
@@ -9,7 +9,7 @@ const zh = {
   someRemote: "有一部分在另一台电脑上运行，请到那台电脑查看。", unreadable: "没有认出这份记录里的请求，可以直接看原始记录。",
   older: "显示更早的", pick: "选择一次请求查看内容", back: "返回列表",
   turn: "一轮对话", count: "{} 次请求", loaded: "已加载 {} 次请求", colon: "：",
-  taskDone: "后台任务结束", taskFailed: "后台任务失败", receipt: "委派交回", continued: "自动继续",
+  taskDone: "后台任务结束", taskFailed: "后台任务失败", receipt: "委派交回", approval: "委派等待审批", continued: "自动继续",
   tidied: "整理了上下文", switched: "换成 {}", misses: "{} 次缓存没命中", failures: "{} 次未完成",
   request: "请求", took: "用时", speedUnit: "token/秒", steps: "共 {} 步", reply: "回复", outputTokens: "输出", hitRate: "缓存命中", context: "上下文",
   thisRequest: "这次请求", place: "第 {} 次",
@@ -32,7 +32,7 @@ const en: Record<keyof typeof zh, string> = {
   someRemote: "Part of this chat ran on another computer. View those requests there.", unreadable: "No requests were recognized in these records. You can read the raw records instead.",
   older: "Show earlier", pick: "Select a request to see what was sent", back: "Back to list",
   turn: "Conversation turn", count: "{} request|{} requests", loaded: "{} request loaded|{} requests loaded", colon: ": ",
-  taskDone: "Background task ended", taskFailed: "Background task failed", receipt: "Delegation returned", continued: "Continued automatically",
+  taskDone: "Background task ended", taskFailed: "Background task failed", receipt: "Delegation returned", approval: "Delegation waiting for approval", continued: "Continued automatically",
   tidied: "Context tidied up", switched: "Switched to {}", misses: "Cache missed|Cache missed {} times", failures: "{} not finished",
   request: "Request", took: "Time", speedUnit: "tokens/s", steps: "{} step|{} steps", reply: "Reply", outputTokens: "Output", hitRate: "From cache", context: "Context",
   thisRequest: "This request", place: "Request {}",
@@ -73,9 +73,9 @@ const notes: Record<"zh" | "en", Record<Note, string>> = {
     range: "Compaction sends the conversation so far. The records only give its range, not each message. Below is what was added to it.",
   },
 };
-const comparisons: Record<"zh" | "en", Record<Exclude<Added["status"], "added">, string>> = {
-  zh: { first: "这是这一段对话的第一次请求。", compacted: "上下文刚压缩过，不和上一次请求比较。", mismatch: "和上一次请求对不上，无法比较。" },
-  en: { first: "This is the first request in this part of the chat.", compacted: "The context was just compacted, so this isn't compared with the previous request.",
+const comparisons: Record<"zh" | "en", Record<"compacted" | "mismatch", string>> = {
+  zh: { compacted: "上下文刚压缩过，不和上一次请求比较。", mismatch: "和上一次请求对不上，无法比较。" },
+  en: { compacted: "The context was just compacted, so this isn't compared with the previous request.",
     mismatch: "This doesn't line up with the previous request, so they can't be compared." },
 };
 export const harnessNames: Record<Harness, string> = { claude: "Claude", codex: "Codex", pi: "Pi", agy: "agy", grok: "Grok" };
