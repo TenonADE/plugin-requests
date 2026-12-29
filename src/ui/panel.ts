@@ -4,8 +4,8 @@ import type { RequestRow, ToPage } from "../messages.ts";
 import { ask, receive, send } from "./channel.ts";
 import { Detail } from "./detail.ts";
 import { h, icon, translate } from "./dom.ts";
-import { RequestList } from "./list.ts";
-import { clock, day, harnessNames, t, type TextKey } from "./text.ts";
+import { groupsOf, RequestList, titleOf } from "./list.ts";
+import { clock, day, harnessNames, minute, t, type TextKey } from "./text.ts";
 
 type List = Extract<ToPage, { type: "list" }>;
 
@@ -20,12 +20,14 @@ const back = button("back", "back");
 const earlier = button("left", "earlierRequest");
 const later = button("right", "laterRequest");
 const detail = new Detail();
-const tools = h("div", { class: "tools", hidden: "" }, earlier, later, detail.find);
+const tools = h("div", { class: "tools", hidden: "" }, earlier, later, ...(window.briefRequests ? [] : [detail.find]));
 const nav = h("nav", {}, list.element, foot);
 let current: List | undefined;
 let pending: RequestRow[] = [];
 let status: "reading" | "remote" | undefined = "reading";
 let limit = PAGE;
+/** 底部的原始记录有没有展开。 */
+let records = false;
 let selected: string | undefined;
 /** 选中的那次请求显示时的内容，进行中的请求有变化时重新读。 */
 let shown = "";
@@ -49,8 +51,13 @@ function show(view: "list" | "detail") {
 
 function title(row: RequestRow) {
   const { at, model } = row;
-  heading.replaceChildren(h("div", { class: "when" }, () => at === undefined ? t("noTime") : `${day(at)} ${clock(at)}`),
-    h("div", { class: "name" }, model ?? (() => t("unknownModel"))));
+  const { rows, total } = current!;
+  const group = row.turn && groupsOf(rows).find(({ key }) => key === row.turn!.key)!.rows;
+  // 更早的还没加载时，不知道是这一轮的第几次。
+  const known = group && (rows.length === total || !group.includes(rows[0]!));
+  heading.replaceChildren(h("div", { class: "when", title: () => titleOf(row) }, () => titleOf(row)), h("div", { class: "name" }, () => [
+    ...(known ? [t("place", `${group.indexOf(row) + 1}/${group.length}`)] : []), at === undefined ? t("noTime") : `${day(at)} ${clock(at)}`, model ?? t("unknownModel"),
+  ].join(" · ")));
 }
 
 const position = () => current?.rows.findIndex(({ key }) => key === selected) ?? -1;
@@ -131,20 +138,34 @@ function render() {
     void send({ type: "list", limit });
   });
   list.render(rows, more, ...(more ? [older] : []), ...(total ? [] : [emptyMessage(current)]));
-  foot.replaceChildren(...(total && remoteRuns ? [h("p", {}, () => t("someRemote"))] : []),
-    ...sources.flatMap((source, index) => source.files.map(({ name, lines, bad }, file) => {
-      const button = h("button", { class: "file", type: "button", title: name }, icon("lines"),
-        h("span", { class: "file-name" }, file ? name : () => `${harnessNames[source.harness]} · ${t("rawRecords")}`),
-        h("span", { class: bad ? "bad" : "" }, () => bad ? t("badLines", bad) : t("lines", lines)));
-      button.addEventListener("click", () => raw(index, file, name));
-      return button;
-    })));
+  const files = sources.flatMap((source, index) => source.files.map((file, at) => {
+    const { name, lines, bad, from, to, subagent } = file;
+    const button = h("button", { class: "file", type: "button", title: name },
+      h("span", { class: "file-name" }, () => [harnessNames[source.harness], ...(subagent ? [t("subagent")] : []),
+        ...(from === undefined ? [] : [span(from, to)])].join(" · ")),
+      h("span", { class: bad ? "bad" : "" }, () => bad ? t("badLines", bad) : t("lines", lines)));
+    button.addEventListener("click", () => raw(index, at, name));
+    return button;
+  }));
+  const shelf = h("div", { class: "files", hidden: records ? undefined : "" }, ...files);
+  const toggle = h("button", { class: "file", type: "button", "aria-expanded": String(records) }, icon("chevron"),
+    h("span", { class: "file-name" }, () => t("rawRecords")), h("span", {}, () => t("files", files.length)));
+  toggle.addEventListener("click", () => {
+    records = !records;
+    shelf.hidden = !records;
+    toggle.setAttribute("aria-expanded", String(records));
+  });
+  foot.replaceChildren(...(total && remoteRuns ? [h("p", {}, () => t("someRemote"))] : []), ...(files.length && !window.briefRequests ? [toggle, shelf] : []));
 }
+
+const span = (from: number, to = from) =>
+  `${day(from)} ${minute(from)}–${new Date(from).toDateString() === new Date(to).toDateString() ? "" : day(to) + " "}${minute(to)}`;
 
 back.addEventListener("click", () => {
   if (!selected) return pick();
   visit++;
   show("list");
+  list.reveal("nearest");
 });
 earlier.addEventListener("click", () => step(-1));
 later.addEventListener("click", () => step(1));

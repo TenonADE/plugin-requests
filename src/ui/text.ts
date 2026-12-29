@@ -1,5 +1,5 @@
 // 界面文字。
-import type { Added, Harness, Kind, Note, Section } from "../messages.ts";
+import type { Harness, Kind, Note, Section } from "../messages.ts";
 
 /** {} 换成传入的值。英文用 | 分开单数和复数。 */
 const zh = {
@@ -7,17 +7,20 @@ const zh = {
   noFile: "没有找到记录", noFileDesc: "Agent 自己的记录可能已被清理，或还没有写入。",
   remote: "请在另一台电脑上查看", remoteDesc: "这个对话的 Agent 在另一台电脑上运行，请求记录也保存在那里。",
   someRemote: "有一部分在另一台电脑上运行，请到那台电脑查看。", unreadable: "没有认出这份记录里的请求，可以直接看原始记录。",
-  older: "显示更早的请求", pick: "选择一次请求查看内容", back: "返回列表",
-  turn: "一轮对话", count: "{} 次请求", loaded: "已加载 {} 次请求", called: "调用 {}",
+  older: "显示更早的", pick: "选择一次请求查看内容", back: "返回列表",
+  turn: "一轮对话", count: "{} 次请求", loaded: "已加载 {} 次请求", colon: "：",
+  taskDone: "后台任务结束", taskFailed: "后台任务失败", receipt: "委派交回", approval: "委派等待审批", continued: "自动继续",
+  tidied: "整理了上下文", switched: "换成 {}", misses: "{} 次缓存没命中", failures: "{} 次未完成",
+  request: "请求", took: "用时", speedUnit: "token/秒", steps: "共 {} 步", reply: "回复", outputTokens: "输出", hitRate: "缓存命中", context: "上下文",
+  thisRequest: "这次请求", place: "第 {} 次",
   subagent: "子 Agent", compact: "压缩上下文", stateFailed: "未完成", stateOpen: "还没有回复", cacheMiss: "缓存没命中",
-  unknownModel: "未知模型", noTime: "没有记录时间", rawRecords: "原始记录", badLines: "{} 行无法解析", lines: "{} 行",
+  unknownModel: "未知模型", noTime: "没有记录时间", rawRecords: "原始记录", files: "{} 份", badLines: "{} 行无法解析", lines: "{} 行",
   locating: "正在查找这次请求…", notLocated: "没有找到这次请求", notLocatedDesc: "它的记录可能已被清理，或者还没有写入。", showList: "查看请求列表",
   earlierRequest: "上一次请求", laterRequest: "下一次请求",
-  timing: "耗时", speed: "{} token/秒", total: "共 {}", output: "输出 {}", waiting: "等首字 {}", generating: "生成 {}", noTiming: "没有记录耗时",
-  input: "输入", tokens: "{} token", hitRate: "缓存命中 {}", hit: "命中 {}", fresh: "新输入 {}", uncached: "没走缓存 {}", cacheWrite: "写入缓存 {}",
-  calls: "{} 次请求合计", noTokens: "没有记录 token",
-  added: "这次新增的内容", nothingAdded: "和上一次请求相比没有新增内容。", addedInferred: "记录没有写明每次发送了什么，这里按先后推断，实际发送的可能不同。",
-  full: "完整请求", changed: "有变化", items: "{} 条", chars: "{} 字", noText: "没有原文",
+  speedName: "速度", speed: "{} token/秒", waiting: "等首字 {}", input: "输入", hit: "缓存命中 {}", fresh: "新输入 {}", uncached: "没走缓存 {}", cacheWrite: "写入缓存 {}",
+  calls: "{} 次请求合计", missing: "没有记录",
+  added: "新发给模型的内容", nothingAdded: "和上一次请求相比没有新增内容。", addedInferred: "记录没有写明每次发送了什么，这里按先后推断，实际发送的可能不同。",
+  full: "完整内容", changed: "有变化", items: "{} 条", chars: "{} 字", noText: "没有原文",
   previous: "显示前面的内容", next: "显示后面的内容", more: "继续显示", expand: "展开全文（{} 字）", collapse: "收起",
   find: "查找", search: "在这次请求里查找", searching: "正在查找…", noMatches: "没有找到", moreMatches: "只显示前 200 处",
   copy: "复制", loading: "正在读取…", failed: "读取失败，请再试一次", disconnected: "连接已断开",
@@ -27,17 +30,20 @@ const en: Record<keyof typeof zh, string> = {
   noFile: "No records found", noFileDesc: "The agent's own records may have been cleaned up, or not written yet.",
   remote: "View this on the other computer", remoteDesc: "This chat's agent runs on another computer, and its request records are kept there.",
   someRemote: "Part of this chat ran on another computer. View those requests there.", unreadable: "No requests were recognized in these records. You can read the raw records instead.",
-  older: "Show earlier requests", pick: "Select a request to see what was sent", back: "Back to list",
-  turn: "Conversation turn", count: "{} request|{} requests", loaded: "{} request loaded|{} requests loaded", called: "Called {}",
+  older: "Show earlier", pick: "Select a request to see what was sent", back: "Back to list",
+  turn: "Conversation turn", count: "{} request|{} requests", loaded: "{} request loaded|{} requests loaded", colon: ": ",
+  taskDone: "Background task ended", taskFailed: "Background task failed", receipt: "Delegation returned", approval: "Delegation waiting for approval", continued: "Continued automatically",
+  tidied: "Context tidied up", switched: "Switched to {}", misses: "Cache missed|Cache missed {} times", failures: "{} not finished",
+  request: "Request", took: "Time", speedUnit: "tokens/s", steps: "{} step|{} steps", reply: "Reply", outputTokens: "Output", hitRate: "From cache", context: "Context",
+  thisRequest: "This request", place: "Request {}",
   subagent: "Subagent", compact: "Context compaction", stateFailed: "Not finished", stateOpen: "No reply yet", cacheMiss: "Cache missed",
-  unknownModel: "Unknown model", noTime: "No time recorded", rawRecords: "Raw records", badLines: "{} line couldn't be read|{} lines couldn't be read", lines: "{} line|{} lines",
+  unknownModel: "Unknown model", noTime: "No time recorded", rawRecords: "Raw records", files: "{} file|{} files", badLines: "{} line couldn't be read|{} lines couldn't be read", lines: "{} line|{} lines",
   locating: "Looking for this request…", notLocated: "Couldn't find this request", notLocatedDesc: "Its record may have been cleaned up, or not written yet.", showList: "Show all requests",
   earlierRequest: "Previous request", laterRequest: "Next request",
-  timing: "Time", speed: "{} tokens/s", total: "{} total", output: "{} output", waiting: "Waiting {}", generating: "Generating {}", noTiming: "No time recorded",
-  input: "Input", tokens: "{} token|{} tokens", hitRate: "{} from cache", hit: "Cached {}", fresh: "New {}", uncached: "Not cached {}", cacheWrite: "Written to cache {}",
-  calls: "Total of {} requests", noTokens: "No tokens recorded",
-  added: "New in this request", nothingAdded: "Nothing new since the previous request.", addedInferred: "The records don't say what each request sent. This is inferred from the order, and what was sent may differ.",
-  full: "Full request", changed: "Changed", items: "{} item|{} items", chars: "{} char|{} chars", noText: "Not recorded",
+  speedName: "Speed", speed: "{} tokens/s", waiting: "First token {}", input: "Input", hit: "{} from cache", fresh: "New {}", uncached: "Not cached {}", cacheWrite: "Written to cache {}",
+  calls: "Total of {} requests", missing: "Not recorded",
+  added: "Newly sent to the model", nothingAdded: "Nothing new since the previous request.", addedInferred: "The records don't say what each request sent. This is inferred from the order, and what was sent may differ.",
+  full: "Everything sent", changed: "Changed", items: "{} item|{} items", chars: "{} char|{} chars", noText: "Not recorded",
   previous: "Show what comes before", next: "Show what comes after", more: "Show more", expand: "Show all ({} chars)", collapse: "Show less",
   find: "Find", search: "Find in this request", searching: "Searching…", noMatches: "No matches", moreMatches: "Showing the first 200 matches",
   copy: "Copy", loading: "Loading…", failed: "Couldn't read this. Please try again", disconnected: "Disconnected",
@@ -48,9 +54,9 @@ const sections: Record<"zh" | "en", Record<Section, string>> = {
   en: { params: "Parameters", system: "System prompt", tools: "Tools", history: "Message history", output: "Model reply", raw: "Raw records" },
 };
 const kinds: Record<"zh" | "en", Record<Kind, string>> = {
-  zh: { params: "参数", system: "系统提示", tool: "工具", user: "用户", assistant: "回复", thinking: "思考", call: "调用工具", result: "工具结果",
+  zh: { params: "参数", system: "系统提示", tool: "工具", user: "用户", assistant: "回复", thinking: "思考", call: "调用", result: "结果",
     context: "附加内容", image: "图片", raw: "原始行", missing: "没有原文" },
-  en: { params: "Parameters", system: "System", tool: "Tool", user: "User", assistant: "Reply", thinking: "Thinking", call: "Tool call", result: "Tool result",
+  en: { params: "Parameters", system: "System", tool: "Tool", user: "User", assistant: "Reply", thinking: "Thinking", call: "Call", result: "Result",
     context: "Added context", image: "Image", raw: "Raw line", missing: "Not recorded" },
 };
 const notes: Record<"zh" | "en", Record<Note, string>> = {
@@ -67,9 +73,9 @@ const notes: Record<"zh" | "en", Record<Note, string>> = {
     range: "Compaction sends the conversation so far. The records only give its range, not each message. Below is what was added to it.",
   },
 };
-const comparisons: Record<"zh" | "en", Record<Exclude<Added["status"], "added">, string>> = {
-  zh: { first: "这是这一段对话的第一次请求。", compacted: "上下文刚压缩过，不和上一次请求比较。", mismatch: "和上一次请求对不上，无法比较。" },
-  en: { first: "This is the first request in this part of the chat.", compacted: "The context was just compacted, so this isn't compared with the previous request.",
+const comparisons: Record<"zh" | "en", Record<"compacted" | "mismatch", string>> = {
+  zh: { compacted: "上下文刚压缩过，不和上一次请求比较。", mismatch: "和上一次请求对不上，无法比较。" },
+  en: { compacted: "The context was just compacted, so this isn't compared with the previous request.",
     mismatch: "This doesn't line up with the previous request, so they can't be compared." },
 };
 export const harnessNames: Record<Harness, string> = { claude: "Claude", codex: "Codex", pi: "Pi", agy: "agy", grok: "Grok" };
@@ -84,11 +90,15 @@ export const sectionName = (section: Section) => sections[locale()][section];
 export const kindName = (kind: Kind) => kinds[locale()][kind];
 export const noteText = (note: Note) => notes[locale()][note];
 export const comparison = (status: keyof typeof comparisons.zh) => comparisons[locale()][status];
-export const names = (values: string[]) => values.join(locale() === "zh" ? "、" : ", ");
+/** MCP 工具的内部名写成“服务: 工具”。 */
+export const toolName = (name: string) => name.replace(/^mcp__(.+?)__(.+)$/u, "$1: $2");
+export const toolNames = (values: string[]) => values.map(toolName).join(locale() === "zh" ? "、" : ", ");
+/** 一行摘要里不留 Markdown 记号。 */
+export const plain = (text: string) => text.replace(/\[([^\]]+)\]\([^)\s]*\)/gu, "$1").replace(/\*\*|`|^#+ /gu, "");
 
 const language = () => locale() === "zh" ? "zh-CN" : "en-US";
 export const tokens = (value: number) => value < 1000 ? String(value) : value < 1e6 ? (value / 1000).toFixed(value < 1e4 ? 1 : 0) + "k" : (value / 1e6).toFixed(1) + "M";
-const count = (value: number) => value.toLocaleString(language());
+export const count = (value: number) => value.toLocaleString(language());
 export const rate = (value: number) => t("speed", value < 10 ? Math.round(value * 10) / 10 : Math.round(value));
 export function duration(ms: number) {
   const [minute, second] = locale() === "zh" ? [" 分 ", " 秒"] : ["m ", "s"];
@@ -96,5 +106,7 @@ export function duration(ms: number) {
   const seconds = Math.round(ms / 1000);
   return Math.floor(seconds / 60) + minute + seconds % 60 + second;
 }
+export const percent = (value: number) => Math.round(value * 100) + "%";
+export const minute = (at: number) => new Date(at).toLocaleTimeString(language(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 export const clock = (at: number) => new Date(at).toLocaleTimeString(language(), { hour12: false });
 export const day = (at: number) => new Date(at).toLocaleDateString(language(), { month: "short", day: "numeric" });

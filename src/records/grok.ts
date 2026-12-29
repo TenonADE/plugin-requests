@@ -2,7 +2,7 @@
 // 压缩或回退后 chat_history 会整个重写，之前的请求不再保留。
 import type { RequestRow } from "../messages.ts";
 import {
-  array, item, number, object, orAbsent, part, raw, string, time, turn,
+  array, call, item, number, object, orAbsent, part, raw, result, string, time, turn,
   type Entry, type Fields, type Item, type Json, type Reader, type Where,
 } from "./record.ts";
 
@@ -12,7 +12,7 @@ export class GrokReader implements Reader {
   private system: Item[] = [];
   private tools: Item[] = [];
   private readonly history: Item[] = [];
-  private readonly names = new Map<string, string>();
+  private readonly calls = new Map<string, Item>();
   private readonly loops: { at?: number; end?: number }[] = [];
   private thinking: { items: Item[]; lines: Item[]; encrypted: boolean; start: number } | undefined;
 
@@ -42,7 +42,7 @@ export class GrokReader implements Reader {
         break;
       }
       case "tool_result":
-        this.history.push(item("result", row.content, where("content"), this.names.get(string(row.tool_call_id) ?? "")));
+        this.history.push(result(row.content, where("content"), this.calls.get(string(row.tool_call_id) ?? "")));
         break;
       case "reasoning": {
         const items = array(row.summary).map((block, index) => item("thinking", block, where("summary", index)));
@@ -63,10 +63,11 @@ export class GrokReader implements Reader {
     this.thinking = undefined;
     const own: Item[] = [];
     if (string(row.content)) own.push(item("assistant", row.content, where("content")));
-    array(row.tool_calls).forEach((call, index) => {
-      const { id, name, arguments: args } = object(call);
-      if (string(id) && string(name)) this.names.set(string(id)!, string(name)!);
-      own.push(item("call", args, where("tool_calls", index, "arguments"), string(name)));
+    array(row.tool_calls).forEach((entry, index) => {
+      const { id, name, arguments: args } = object(entry);
+      const made = call(args, where("tool_calls", index, "arguments"), string(name));
+      if (string(id)) this.calls.set(string(id)!, made);
+      own.push(made);
     });
     this.history.push(...own);
     const output = [...items, ...own];

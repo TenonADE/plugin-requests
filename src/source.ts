@@ -128,7 +128,10 @@ export class Source {
   }
 
   get row(): SourceRow {
-    return { harness: this.harness, files: this.files.map(({ path, size, lines, bad }) => ({ name: basename(path), size, lines: lines.length, bad })) };
+    return { harness: this.harness, files: this.files.map(({ path, size, lines, bad, reader: { entries } }) => ({
+      name: basename(path), size, lines: lines.length, bad, from: entries[0]?.row.at, to: entries.at(-1)?.row.at,
+      ...(entries[0]?.row.subagent && { subagent: true as const }),
+    })) };
   }
 
   /** 原始行，不经过解析器。 */

@@ -9,7 +9,10 @@ function added(entry: Entry, history: Part, before?: Part): Added {
   // 解析器复用同一条历史的 Item，前缀不一致说明有改写、回退或缺失。
   if (history.notes.includes("range") || before.notes.includes("range") ||
       before.items.some((item, index) => history.items[index] !== item)) return { status: "mismatch" };
-  return { status: "added", from: before.items.length };
+  // 上一次的回复也会带上，它已经在那一次里显示过。
+  let from = before.items.length;
+  while (["assistant", "thinking", "call"].includes(history.items[from]?.kind ?? "")) from++;
+  return { status: "added", from };
 }
 
 async function comparable(items: Item[]) {

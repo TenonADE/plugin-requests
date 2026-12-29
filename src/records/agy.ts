@@ -1,6 +1,6 @@
 // agy：~/.gemini/antigravity-cli/brain/<会话>/.system_generated/logs/transcript_full.jsonl，每行是对话的一步。
 import type { Kind, RequestRow } from "../messages.ts";
-import { array, item, number, object, part, raw, string, time, turn, type Entry, type Fields, type Item, type Reader, type Where } from "./record.ts";
+import { array, call, item, number, object, part, raw, string, time, turn, type Entry, type Fields, type Item, type Reader, type Where } from "./record.ts";
 
 const KINDS: Record<string, Kind> = { USER_INPUT: "user", PLANNER_RESPONSE: "assistant", GENERIC: "result" };
 
@@ -33,9 +33,9 @@ export class AgyReader implements Reader {
     if (string(row.thinking)) items.push(item("thinking", row.thinking, where("thinking")));
     if (string(row.content)) items.push(item(kind, row.content, where("content"), name));
     if (string(row.error)) items.push(item("context", row.error, where("error"), "error"));
-    array(row.tool_calls).forEach((call, index) => {
-      const fields = object(call);
-      items.push(item("call", fields.args, where("tool_calls", index, "args"), string(fields.name)));
+    array(row.tool_calls).forEach((entry, index) => {
+      const fields = object(entry);
+      items.push(call(fields.args, where("tool_calls", index, "args"), string(fields.name)));
     });
     this.steps.set(step, items);
     if (type === "USER_INPUT") this.turns.set(step, turn(String(step), row.content));

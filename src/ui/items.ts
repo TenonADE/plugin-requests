@@ -2,7 +2,8 @@
 import type { ItemRow, Section, SectionPage } from "../messages.ts";
 import { ask } from "./channel.ts";
 import { h, icon } from "./dom.ts";
-import { kindName, t } from "./text.ts";
+import { rich } from "./rich.ts";
+import { kindName, t, toolName } from "./text.ts";
 
 /** 从指定位置读一段正文。 */
 export type Load = (from: number) => Promise<{ text: string; total: number }>;
@@ -61,14 +62,29 @@ function highlight(target: HTMLElement, query: string) {
   mark.scrollIntoView({ block: "center" });
 }
 
+/** JSON 对象按字段列出，字符串里的换行照常换行。不是对象时返回 undefined。 */
+function fieldsOf(text: string, label?: string) {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return; }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  // 说明已经写在标题里。
+  return Object.entries(value).flatMap(([key, each]) => each === label ? [] :
+    [h("div", { class: "field" }, key), h("pre", {}, typeof each === "string" ? each : JSON.stringify(each, null, 2))]);
+}
+
+/** 这几种的正文是 JSON，展开后按字段看。 */
+const STRUCTURED: readonly string[] = ["call", "tool", "params"];
+
 export function itemElement(item: ItemRow, load: Load, options: { query?: string; snippet?: string } = {}) {
-  const { kind, name, preview, size } = item;
+  const { kind, name, label, preview, size } = item;
   const closed = kind === "missing" || kind === "image" || !size;
   const head = h("button", { class: "item-head", type: "button", "aria-expanded": closed ? undefined : "false", disabled: closed ? "" : undefined },
     closed ? h("span", { class: "indent" }) : icon("chevron"), h("span", { class: "kind kind-" + kind }, () => kindName(kind)),
-    name && h("span", { class: "item-name" }, name),
-    h("span", { class: "preview" }, kind === "thinking" && !size ? () => t("noText") : options.snippet ?? preview),
-    size > 0 && h("span", { class: "size" }, () => t("chars", size)));
+    (label ?? name) !== undefined && h("span", { class: "item-name", title: name }, label ?? toolName(name!)),
+    // 有名字的调用、结果和工具，开头那段 JSON 或输出看不出什么。
+    h("span", { class: "preview" }, kind === "thinking" && !size ? () => t("noText")
+      : options.snippet ?? (name && ["call", "result", "tool"].includes(kind) ? "" : preview)),
+    size > 0 && kind !== "call" && h("span", { class: "size" }, () => t("chars", size)));
   const element = h("div", { class: "item" }, head);
   let body: HTMLElement | undefined;
 
@@ -77,6 +93,10 @@ export function itemElement(item: ItemRow, load: Load, options: { query?: string
     const more = h("button", { class: "link", type: "button", hidden: "" }, () => t("more"));
     body = h("div", { class: "item-body" }, h("div", { class: "item-tools" }, copyButton(load)), text, more);
     element.append(body);
+    if (STRUCTURED.includes(kind) && !options.query && size <= SHOWN) {
+      const fields = await whole(load).then(text => fieldsOf(text, label), () => undefined);
+      if (fields?.length) return text.replaceWith(...fields);
+    }
     let loaded = "";
     let shown = 0;
     let total = 0;
@@ -126,13 +146,13 @@ function replyElement(item: ItemRow, load: Load) {
   const ready = load(0).then(part => {
     let full = part.text;
     const short = excerpt(full);
-    text.textContent = short;
+    text.replaceChildren(...rich(short));
     if (short.length === part.total) return;
     const expand = h("button", { class: "link", type: "button", "aria-expanded": "false" }, () => t("expand", part.total));
     const collapse = h("button", { class: "link", type: "button", "aria-expanded": "true", hidden: "" }, () => t("collapse"));
     const toggle = async (open: boolean) => {
       if (open && full.length < part.total) full = await whole(load);
-      text.textContent = open ? full : short;
+      text.replaceChildren(...rich(open ? full : short));
       expand.hidden = open;
       collapse.hidden = !open;
       (open ? collapse : expand).focus({ preventScroll: true });

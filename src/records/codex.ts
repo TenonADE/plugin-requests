@@ -2,7 +2,7 @@
 // response_item 就是发给模型的输入和收到的输出，token_usage_record 标出一次请求的结束。
 import type { RequestRow } from "../messages.ts";
 import {
-  array, image, item, number, object, orAbsent, part, raw, string, time, turn,
+  array, call, image, item, number, object, orAbsent, part, raw, result, string, time, turn,
   type Entry, type Fields, type Item, type Json, type Path, type Reader, type Where,
 } from "./record.ts";
 
@@ -22,7 +22,7 @@ export class CodexReader implements Reader {
   private started = false;
   private inheritedUntil = 0;
   private subagent = false;
-  private readonly names = new Map<string, string>();
+  private readonly calls = new Map<string, Item>();
   /** 旧版本没有 token_usage_record，用 token_count 代替。 */
   private records = false;
   private total = 0;
@@ -38,10 +38,10 @@ export class CodexReader implements Reader {
 
   /** 接上原会话的历史。 */
   inherit(source: CodexReader) {
-    const { history, tools, names } = source;
+    const { history, tools, calls } = source;
     this.history = [...history];
     this.tools = [...tools];
-    for (const [id, name] of names) this.names.set(id, name);
+    for (const [id, call] of calls) this.calls.set(id, call);
   }
 
   line(row: Fields, where: Where) {
@@ -94,10 +94,10 @@ export class CodexReader implements Reader {
   private items(payload: Fields, where: Where, path: Path): Item[] {
     const at = (...rest: Path) => where(...path, ...rest);
     const named = (value: Json | undefined, ...rest: Path) => {
-      const name = string(payload.name) ?? string(payload.type)!;
+      const made = call(value, at(...rest), string(payload.name) ?? string(payload.type));
       const id = string(payload.call_id);
-      if (id) this.names.set(id, name);
-      return [item("call", value, at(...rest), name)];
+      if (id) this.calls.set(id, made);
+      return [made];
     };
     const type = string(payload.type) ?? "";
     switch (type) {
@@ -110,7 +110,7 @@ export class CodexReader implements Reader {
       case "function_call": return named(payload.arguments, "arguments");
       case "custom_tool_call": return named(payload.input, "input");
       case "function_call_output": case "custom_tool_call_output":
-        return [item("result", payload.output, at("output"), this.names.get(string(payload.call_id) ?? ""))];
+        return [result(payload.output, at("output"), this.calls.get(string(payload.call_id) ?? ""))];
       default: return type.endsWith("_call") ? named(payload) : [item("context", payload, at(), type)];
     }
   }

@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import type { Kind, RequestRow } from "../messages.ts";
 import {
-  array, image, item, missing, number, object, orAbsent, part, raw, string, time, turn,
+  array, call, image, item, missing, number, object, orAbsent, part, raw, result, string, time, turn,
   type Entry, type Fields, type Item, type Json, type Reader, type Where,
 } from "./record.ts";
 
@@ -42,7 +42,7 @@ export class ClaudeReader implements Reader {
   private readonly messages = new Map<string, Item[]>();
   private readonly requests = new Map<string, Sent & { answer: Answer; row: RequestRow }>();
   private readonly answers = new Map<string, { answer: Answer; row: RequestRow }>();
-  private readonly toolNames = new Map<string, string>();
+  private readonly calls = new Map<string, Item>();
   /** 上次请求之后的对话行，用来还原没有另存正文的消息。 */
   private readonly spoken = new Map<string, Message>();
   private readonly prefixes = new Map<string, { items: Item[]; end: number }>();
@@ -69,12 +69,11 @@ export class ClaudeReader implements Reader {
       }
       case "thinking": return item("thinking", fields.thinking, at("thinking"));
       case "tool_use": {
-        const name = string(fields.name);
-        const id = string(fields.id);
-        if (id && name) this.toolNames.set(id, name);
-        return item("call", fields.input, at("input"), name);
+        const made = call(fields.input, at("input"), string(fields.name));
+        if (string(fields.id)) this.calls.set(string(fields.id)!, made);
+        return made;
       }
-      case "tool_result": return item("result", fields.content ?? "", at("content"), this.toolNames.get(string(fields.tool_use_id) ?? ""));
+      case "tool_result": return result(fields.content ?? "", at("content"), this.calls.get(string(fields.tool_use_id) ?? ""));
       case "image": return image(at());
       default: return item("context", block, at(), string(object(fields.tool).name) ?? string(fields.type));
     }

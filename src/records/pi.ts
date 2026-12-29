@@ -1,7 +1,7 @@
 // Pi：~/.pi/agent/sessions/<目录>/<时间>_<会话>.jsonl。每行指向上一行，重新编辑会分出新的支线。
 import type { RequestRow } from "../messages.ts";
 import {
-  array, image, item, number, object, orAbsent, part, raw, string, time, turn,
+  array, call, image, item, number, object, orAbsent, part, raw, string, time, turn,
   type Entry, type Fields, type Item, type Reader, type Where,
 } from "./record.ts";
 
@@ -70,7 +70,7 @@ export class PiReader implements Reader {
       const at = (...path: string[]) => where("message", "content", index, ...path);
       switch (fields.type) {
         case "thinking": return item("thinking", fields.thinking, at("thinking"));
-        case "toolCall": return item("call", fields.arguments, at("arguments"), string(fields.name));
+        case "toolCall": return call(fields.arguments, at("arguments"), string(fields.name));
         case "image": return image(at());
         default: return item(kind, block, at());
       }

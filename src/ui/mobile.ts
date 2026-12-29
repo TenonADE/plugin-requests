@@ -11,6 +11,8 @@ declare global {
     TenonPanel?: { postMessage(message: string): void };
     panelReceive(message: Incoming): void;
     copyRequestText?(text: Promise<string>): Promise<void>;
+    /** 手机只看“这次请求”，完整内容和原始记录留给电脑。 */
+    briefRequests?: true;
   }
 }
 
@@ -54,6 +56,7 @@ async function install({ environment: env, target, state }: Init) {
   if (window.tenonPanel) return;
   apply(env);
   direct = !!target;
+  window.briefRequests = true;
   window.copyRequestText = async text => send({ type: "copy", text: await text });
   window.tenonPanel = {
     ready: Promise.resolve({ context: {}, state }),

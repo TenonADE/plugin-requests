@@ -1,13 +1,13 @@
-// 一次请求的内容：先是耗时、输入和回复，再是新增内容和完整请求。也用来显示整份原始记录。
-import type { Added, Reply, Section, SectionPage } from "../messages.ts";
+// 一次请求的内容。“这次请求”看数字、回复和新增内容，“完整内容”逐段看发送的全部，手机没有后者。也用来显示整份原始记录。
+import { addedFrom, type Added, type Reply, type Section, type SectionPage } from "../messages.ts";
 import { ask } from "./channel.ts";
 import { h, icon } from "./dom.ts";
 import { itemElement, Items, link, note, textLoad } from "./items.ts";
-import { input, tags, timing } from "./stats.ts";
+import { stats, tags } from "./stats.ts";
 import { comparison, noteText, sectionName, t } from "./text.ts";
 
 type Content = Extract<Reply, { type: "detail" }>;
-type Fold = Section | "full";
+type Tab = "request" | "full";
 /** 详情里独立更新的一块。grow 能接上新内容时返回 true，否则整块重建。 */
 interface Block { element: HTMLElement; ready?: Promise<unknown>; grow?(content: Content): boolean }
 
@@ -16,8 +16,8 @@ const page = ({ sections }: Content, name: Section) => sections.find(section => 
 const countText = (total: number) => h("span", { class: "section-count" }, () => t("items", total));
 
 async function addedContent(key: string, added: Added, history: SectionPage) {
-  if (added.status !== "added") return [note(() => comparison(added.status as Exclude<Added["status"], "added">))];
-  const { from } = added;
+  const from = addedFrom(added);
+  if (from === undefined) return [note(() => comparison(added.status as "compacted" | "mismatch"))];
   if (from >= history.total) return [note(() => t("nothingAdded"))];
   // history 的首页从末尾取，新增内容可能从更早的地方开始。
   const first = from >= history.from ? { ...history, from, items: history.items.slice(from - history.from) }
@@ -33,7 +33,8 @@ export class Detail {
   private readonly results = h("div", { class: "content", hidden: "" });
   private readonly query = h("input", { type: "text", placeholder: () => t("search"), "aria-label": () => t("search"), spellcheck: "false" });
   /** 切换请求时保持展开的段。 */
-  private readonly opened = new Set<Fold>();
+  private readonly opened = new Set<Section>();
+  private tab: Tab = "request";
   private readonly blocks = new Map<string, Block & { data: string }>();
   private key?: string;
   private version = 0;
@@ -105,7 +106,7 @@ export class Detail {
     const version = ++this.version;
     let content;
     try {
-      content = await ask({ type: "detail", key }, "detail");
+      content = await ask({ type: "detail", key, ...(window.briefRequests && { brief: true }) }, "detail");
     } catch (error) {
       if (version === this.version && key !== this.key) this.message(note((error as Error).message));
       return;
@@ -133,7 +134,7 @@ export class Detail {
     this.key = key;
     this.blocks.clear();
     for (const [name, block] of blocks) this.blocks.set(name, block);
-    this.body.replaceChildren(...blocks.map(([, { element }]) => element));
+    this.body.replaceChildren(...this.pages(Object.fromEntries(blocks.map(([name, { element }]) => [name, element]))));
     this.element.scrollTop = this.position = 0;
     if (this.query.value.trim()) void this.runSearch();
   }
@@ -144,16 +145,39 @@ export class Detail {
     const history = page(content, "history");
     return [
       ["tags", row, () => ({ element: h("div", { class: "tags" }, ...tags(row)) })],
-      ["timing", row, () => ({ element: timing(row) })],
-      ["input", row, () => ({ element: input(row) })],
+      ["stats", row, () => ({ element: stats(row) })],
       ["output", [row.state, page(content, "output")], () => output(content)],
       ["added", [added, history], () => addedBlock(row.key, added, history)],
-      ["full", [changes, REQUEST.map(name => page(content, name))], () => ({ element: this.full(content) })],
-      ["raw", page(content, "raw"), () => this.records(content)],
+      ...(window.briefRequests ? [] : [
+        ...REQUEST.map((name): [string, unknown, () => Block] =>
+          [name, [name !== "history" && changes[name], page(content, name)], () => ({ element: this.sent(name, content) })]),
+        ["raw", page(content, "raw"), () => this.records(content)] satisfies [string, unknown, () => Block],
+      ]),
     ];
   }
 
-  private fold(name: Fold, title: () => string, aside: Node[], fill: () => Node[]) {
+  /** 两个页签。切换请求时停在同一个页签。 */
+  private pages(blocks: Record<string, HTMLElement>) {
+    if (window.briefRequests) return Object.values(blocks);
+    const { tags, stats, output, added, ...full } = blocks;
+    const pages: Record<Tab, HTMLElement> = { request: h("div", {}, tags, stats, output, added), full: h("div", {}, ...Object.values(full)) };
+    const names: Record<Tab, () => string> = { request: () => t("thisRequest"), full: () => t("full") };
+    const tabs = Object.keys(pages) as Tab[];
+    const buttons = tabs.map(tab => h("button", { class: "tab", type: "button", "data-tab": tab }, names[tab]));
+    const apply = () => tabs.forEach((tab, index) => {
+      pages[tab].hidden = tab !== this.tab;
+      buttons[index]!.setAttribute("aria-pressed", String(tab === this.tab));
+    });
+    buttons.forEach((button, index) => button.addEventListener("click", () => {
+      this.tab = tabs[index]!;
+      apply();
+      this.element.scrollTop = 0;
+    }));
+    apply();
+    return [h("div", { class: "tabs" }, ...buttons), ...Object.values(pages)];
+  }
+
+  private fold(name: Section, title: () => string, aside: Node[], fill: () => Node[]) {
     const { opened } = this;
     const body = h("div", { class: "fold-body" });
     const head = h("button", { class: "fold-head", type: "button" }, icon("chevron"), h("span", { class: "fold-name" }, title), ...aside);
@@ -173,19 +197,15 @@ export class Detail {
     return h("section", { "data-section": name }, h("h3", {}, head), body);
   }
 
-  private full(content: Content) {
-    const { row: { key }, changes } = content;
-    const changed = () => h("span", { class: "tag" }, () => t("changed"));
-    const parts = REQUEST.map(name => {
-      const first = page(content, name);
-      const title = () => sectionName(name);
-      if (!first.total && first.notes.includes("absent")) {
-        return h("section", { "data-section": name }, h("h3", { class: "absent" }, h("span", { class: "fold-name" }, title), h("span", {}, () => noteText("absent"))));
-      }
-      return this.fold(name, title, [countText(first.total), ...(name !== "history" && changes[name] === "changed" ? [changed()] : [])],
-        () => [...first.notes.map(each => note(() => noteText(each))), new Items(key, first).element]);
-    });
-    return this.fold("full", () => t("full"), Object.values(changes).includes("changed") ? [changed()] : [], () => parts);
+  private sent(name: (typeof REQUEST)[number], { row: { key }, changes, sections }: Content) {
+    const first = sections.find(section => section.name === name)!;
+    const title = () => sectionName(name);
+    if (!first.total && first.notes.includes("absent")) {
+      return h("section", { "data-section": name }, h("h3", { class: "absent" }, h("span", { class: "fold-name" }, title), h("span", {}, () => noteText("absent"))));
+    }
+    const changed = name !== "history" && changes[name] === "changed" && h("span", { class: "tag" }, () => t("changed"));
+    return this.fold(name, title, [countText(first.total), ...(changed ? [changed] : [])],
+      () => [...first.notes.map(each => note(() => noteText(each))), new Items(key, first).element]);
   }
 
   private records(content: Content): Block {
@@ -240,6 +260,7 @@ function output(content: Content): Block {
 }
 
 function addedBlock(key: string, added: Added, history: SectionPage): Block {
-  const element = h("section", { "data-section": "added" }, h("h3", {}, () => t("added"), added.status === "added" && countText(history.total - added.from)));
+  const from = addedFrom(added);
+  const element = h("section", { "data-section": "added" }, h("h3", {}, () => t("added"), from !== undefined && countText(history.total - from)));
   return { element, ready: addedContent(key, added, history).then(content => element.append(...content), error => element.append(note((error as Error).message))) };
 }

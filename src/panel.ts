@@ -1,7 +1,7 @@
 // 一次打开的面板：找到当前任务用过的原生会话，回答网页的请求，记录有新内容时推送。
 import type { ListUsageRequests, PluginContext, PluginRequestLink, Run, UsageRecord, UsageRequestPage } from "@tenonade/protocol";
 import type { HostRequest } from "@tenonade/protocol/plugin-rpc";
-import { SECTIONS, type Harness, type ItemRow, type Match, type Section, type SectionPage, type ToPage, type ToProcess } from "./messages.ts";
+import { addedFrom, SECTIONS, type Harness, type ItemRow, type Match, type Section, type SectionPage, type ToPage, type ToProcess } from "./messages.ts";
 import type { Entry, Item, Part } from "./records/record.ts";
 import { compare } from "./compare.ts";
 import { rowsFor, type Listed } from "./rows.ts";
@@ -25,7 +25,7 @@ export interface Host {
 
 const identity = ({ runId, request }: UsageRecord) => JSON.stringify([runId, request]);
 
-const rowOf = ({ kind, name, preview, size }: Item): ItemRow => ({ kind, name, preview, size });
+const rowOf = ({ kind, name, label, preview, size }: Item): ItemRow => ({ kind, name, label, preview, size });
 
 export class Panel {
   private readonly host: Host;
@@ -206,9 +206,13 @@ export class Panel {
       case "detail": {
         const { row, entry, previous } = this.lookup(message.key);
         const parts = entry.parts();
+        const compared = await compare(entry, parts, previous);
+        const { length } = parts.history.items;
         // 历史从最近的看起，其他段从头看起。
-        const sections = SECTIONS.map(name => page(name, parts[name], name === "history" ? parts[name].items.length - PAGE : 0));
-        return { type: "detail", id, row, sections, ...await compare(entry, parts, previous) };
+        const sections = message.brief
+          ? [page("history", parts.history, addedFrom(compared.added) ?? length), page("output", parts.output, 0)]
+          : SECTIONS.map(name => page(name, parts[name], name === "history" ? length - PAGE : 0));
+        return { type: "detail", id, row, sections, ...compared };
       }
       case "items": {
         const part = this.lookup(message.key).entry.parts()[message.section];
