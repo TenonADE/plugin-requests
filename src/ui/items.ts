@@ -35,9 +35,13 @@ async function whole(load: Load) {
 export function copyButton(load: Load) {
   const button = h("button", { class: "button", type: "button", title: () => t("copy"), "aria-label": () => t("copy") }, icon("copy"));
   button.addEventListener("click", async () => {
-    // 先把 Promise 交给剪贴板，读取较慢时也不会失去这次点击的授权。
-    const blob = whole(load).then(text => new Blob([text], { type: "text/plain" }));
-    await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+    const text = whole(load);
+    if (window.copyRequestText) await window.copyRequestText(text);
+    else {
+      // 先把 Promise 交给剪贴板，读取较慢时也不会失去这次点击的授权。
+      const blob = text.then(value => new Blob([value], { type: "text/plain" }));
+      await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+    }
     button.replaceChildren(icon("check"));
     setTimeout(() => button.replaceChildren(icon("copy")), 1200);
   });

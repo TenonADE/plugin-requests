@@ -206,9 +206,10 @@ panel.onEnvironment(environment => {
 pick();
 render();
 const started = visit;
-const { state } = await panel.ready;
-const saved = (state as { selected?: string } | undefined)?.selected;
-if (saved && visit === started) {
-  selected = saved;
-  select(saved);
-}
+void panel.ready.then(({ state }) => {
+  const saved = (state as { selected?: string } | undefined)?.selected;
+  if (saved && visit === started) {
+    selected = saved;
+    select(saved);
+  }
+});

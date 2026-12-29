@@ -7,12 +7,12 @@ import { clock, day, duration, harnessNames, names, rate, t, tokens } from "./te
 function groupsOf(rows: RequestRow[]) {
   const turns = new Map<string, RequestRow[]>();
   const groups: RequestRow[][] = [];
-  for (const row of rows.toReversed()) {
+  for (const row of rows.slice().reverse()) {
     const group = row.turn && turns.get(row.turn.key);
     if (group) group.push(row);
     else {
       groups.push([row]);
-      if (row.turn) turns.set(row.turn.key, groups.at(-1)!);
+      if (row.turn) turns.set(row.turn.key, groups[groups.length - 1]!);
     }
   }
   return groups;
@@ -20,8 +20,12 @@ function groupsOf(rows: RequestRow[]) {
 
 /** 组内多数请求用的模型，不用逐行写出。 */
 function commonModel(group: RequestRow[]) {
-  const models = Map.groupBy(group, ({ model }) => model);
-  return [...models].find(([, rows]) => rows.length * 2 > group.length)?.[0];
+  const counts = new Map<string | undefined, number>();
+  for (const { model } of group) {
+    const count = (counts.get(model) ?? 0) + 1;
+    if (count * 2 > group.length) return model;
+    counts.set(model, count);
+  }
 }
 
 function headElement(group: RequestRow[], title: string | undefined, partial: boolean) {
