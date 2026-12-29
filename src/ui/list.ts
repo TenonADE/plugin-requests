@@ -138,8 +138,8 @@ export class RequestList {
 
   private settle() {
     const { scrollTop, clientHeight, scrollHeight } = this.element;
-    // 高度刚变、还没重新贴底时，离底部有距离不算用户离开。
-    if (clientHeight === this.height) this.follow = scrollTop + clientHeight >= scrollHeight - 8;
+    // 没显示出来，或高度刚变、还没重新贴底时，都不算用户离开。
+    if (clientHeight && clientHeight === this.height) this.follow = scrollTop + clientHeight >= scrollHeight - 8;
   }
 
   /** before 接在列表前面。more 表示还有更早的请求没加载。 */
@@ -242,6 +242,9 @@ export class RequestList {
 
   reveal(block: ScrollLogicalPosition) {
     this.rows.get(this.selected ?? "")?.scrollIntoView({ block });
+    // 刚显示出来时也以这次定位为准，不再贴底。
+    this.height = this.element.clientHeight;
+    this.settle();
   }
 
   focus() {
