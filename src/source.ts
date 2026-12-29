@@ -23,7 +23,7 @@ interface RecordFile {
 
 function reader(harness: Harness, path: string): Reader {
   switch (harness) {
-    case "claude": return new ClaudeReader(path.includes("/subagents/"));
+    case "claude": return new ClaudeReader(path.includes("/subagents/") && !path.includes("/subagents/model-calls/"));
     case "codex": return new CodexReader();
     case "pi": return new PiReader();
     case "agy": return new AgyReader();
@@ -188,7 +188,7 @@ function at(value: Json, path: Path): Json | undefined {
 }
 
 /** 逐个读出条目的正文。同一行里的几条只读一次。 */
-export async function* contents(items: Item[]): AsyncGenerator<{ index: number; text: string }> {
+export async function* values(items: Item[]) {
   const files = new Map<string, { index: number; item: Item }[]>();
   items.forEach((item, index) => {
     if (!item.ref) return;
@@ -202,8 +202,12 @@ export async function* contents(items: Item[]): AsyncGenerator<{ index: number; 
     let next = 0;
     for await (const line of read(path, spans)) {
       const row = JSON.parse(line.toString()) as Json;
-      for (const { index, item } of groups.get(spans[next]!.offset)!) yield { index, text: textOf(at(row, item.ref!.path)) };
+      for (const { index, item } of groups.get(spans[next]!.offset)!) yield { index, value: at(row, item.ref!.path) };
       next++;
     }
   }
+}
+
+export async function* contents(items: Item[]) {
+  for await (const { index, value } of values(items)) yield { index, text: textOf(value) };
 }

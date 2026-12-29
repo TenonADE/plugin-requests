@@ -17,7 +17,7 @@ const at = (second: number) => new Date(Date.UTC(2026, 11, 20, 8, 0, second)).to
 
 const sort = (value: unknown): unknown => Array.isArray(value) ? value.map(sort)
   : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1).map(([key, entry]) => [key, sort(entry)])) : value;
-const digest = (message: object) => hash("sha256", JSON.stringify(sort(message)));
+export const digest = (message: object) => hash("sha256", JSON.stringify(sort(message)));
 
 export const CLAUDE = "11111111-1111-4111-8111-111111111111";
 export function claude(home: string) {

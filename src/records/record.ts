@@ -20,7 +20,26 @@ export interface Item { kind: Kind; name?: string; preview: string; size: number
 
 export interface Part { items: Item[]; notes: Note[] }
 /** 同一条历史被很多请求共用，只在查看时拼出来。 */
-export interface Entry { row: RequestRow; parts(): Record<Section, Part> }
+export interface Entry {
+  row: RequestRow;
+  output: Item[];
+  /** 上次请求之后发生了上下文压缩。 */
+  compacted?: boolean;
+  parts(): Record<Section, Part>;
+}
+
+export function turn(key: string, content: Json | undefined) {
+  const blocks = typeof content === "string" ? [content] : array(content).map(block => string(object(block).text));
+  for (const text of blocks) {
+    if (!text) continue;
+    // Tenon 会在正文前附带上下文，也会把委派任务整个包起来。系统事件没有用户标题。
+    const title = text.trim()
+      .replace(/<tenon-event kind="(task|message|topic)">\n[^\n]*\n([\s\S]*?)<\/tenon-event>/gu, "$2")
+      .replace(/<(tenon-event|environment_context|system-reminder|user_instructions)\b[^>]*>[\s\S]*?<\/\1>/gu, "").trim();
+    if (title) return { key, title: brief(title).slice(0, 80) };
+  }
+  return { key };
+}
 
 export type Where = (...path: Path) => Ref;
 

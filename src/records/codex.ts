@@ -2,7 +2,7 @@
 // response_item 就是发给模型的输入和收到的输出，token_usage_record 标出一次请求的结束。
 import type { RequestRow } from "../messages.ts";
 import {
-  array, image, item, number, object, orAbsent, part, raw, string, time,
+  array, image, item, number, object, orAbsent, part, raw, string, time, turn,
   type Entry, type Fields, type Item, type Json, type Path, type Reader, type Where,
 } from "./record.ts";
 
@@ -33,6 +33,8 @@ export class CodexReader implements Reader {
   private inputAt?: number;
   private startAt?: number;
   private count = 0;
+  private turn?: RequestRow["turn"];
+  private compacted = false;
 
   /** 接上原会话的历史。 */
   inherit(source: CodexReader) {
@@ -59,9 +61,15 @@ export class CodexReader implements Reader {
         if (string(text)) this.system = [item("system", text, where("payload", "base_instructions", "text"))];
         break;
       }
-      case "turn_context": this.model = string(payload.model) ?? this.model; break;
+      case "turn_context": {
+        this.model = string(payload.model) ?? this.model;
+        const key = string(payload.turn_id);
+        if (key && key !== this.turn?.key) this.turn = { key };
+        break;
+      }
       case "response_item": this.response(row, payload, where, inherited); break;
       case "compacted":
+        this.compacted = true;
         this.history = array(payload.replacement_history).flatMap((entry, index) =>
           this.items(object(entry), where, ["payload", "replacement_history", index]).map(item => ({ item })));
         break;
@@ -70,6 +78,7 @@ export class CodexReader implements Reader {
         if (!inherited) this.close(row, object(payload.usage), where, string(payload.model), string(payload.response_id));
         break;
       case "event_msg": {
+        if (payload.type === "task_started") this.turn = { key: string(payload.turn_id) ?? String(where().offset) };
         if (payload.type === "turn_aborted" && this.output.length && !inherited) this.close(row, {}, where);
         if (payload.type !== "token_count" || this.records) break;
         const info = object(payload.info);
@@ -116,6 +125,13 @@ export class CodexReader implements Reader {
     const sequence = number(metadata.history_sequence);
     const type = string(payload.type) ?? "";
     const items = this.items(payload, where, ["payload"]);
+    if (!inherited && payload.role === "user") {
+      // 新版把环境说明也写成 user，只有实际输入有顺序号。中途补充输入仍属同一轮。
+      if (metadata.user_input_order !== undefined && !this.turn?.title) this.turn = turn(this.turn?.key ?? String(where().offset), payload.content);
+      else if (metadata.user_input_order === undefined && metadata.client_authored === undefined) {
+        this.turn = turn(String(where().offset), payload.content);
+      }
+    }
     const generated = type === "reasoning" || type.endsWith("_call") || type === "message" && payload.role === "assistant";
     if (generated && !inherited) {
       if (!this.lines.length) {
@@ -148,14 +164,14 @@ export class CodexReader implements Reader {
     const end = time(row.timestamp);
     const start = this.startAt ?? this.inputAt;
     const request: RequestRow = {
-      key: id ?? `${end}-${this.entries.length}`, harness: "codex", at: start ?? end, model,
+      key: id ?? `${end}-${this.entries.length}`, harness: "codex", turn: this.turn, at: start ?? end, model,
       ...(start && end && { ms: end - start, approximate: true as const }),
       ...(input !== undefined && { input: Math.max(0, input - (read ?? 0) - (write ?? 0)) }),
       cacheRead: read, cacheWrite: write, output: number(usage.output_tokens),
       ...(this.subagent && { subagent: true as const }), state: input === undefined ? "failed" : "done",
     };
     const all = [...lines, raw(row, where)];
-    this.entries.push({ row: request, parts: () => ({
+    this.entries.push({ row: request, output, compacted: this.compacted, parts: () => ({
       params: part([], "absent"),
       system: orAbsent(system, ...(systemModel && model && systemModel !== model ? ["otherModel" as const] : [])),
       tools: orAbsent(tools),
@@ -164,6 +180,7 @@ export class CodexReader implements Reader {
       output: output.length || lines.length ? part(output, ...(encrypted ? ["encrypted" as const] : [])) : part([], "noReply"),
       raw: part(all),
     }) });
+    this.compacted = false;
     this.output = [];
     this.lines = [];
     this.encrypted = false;
