@@ -206,9 +206,13 @@ export class Panel {
       case "detail": {
         const { row, entry, previous } = this.lookup(message.key);
         const parts = entry.parts();
+        const compared = await compare(entry, parts, previous);
+        const { length } = parts.history.items;
         // 历史从最近的看起，其他段从头看起。
-        const sections = SECTIONS.map(name => page(name, parts[name], name === "history" ? parts[name].items.length - PAGE : 0));
-        return { type: "detail", id, row, sections, ...await compare(entry, parts, previous) };
+        const sections = message.brief
+          ? [page("history", parts.history, compared.added.status === "added" ? compared.added.from : length), page("output", parts.output, 0)]
+          : SECTIONS.map(name => page(name, parts[name], name === "history" ? length - PAGE : 0));
+        return { type: "detail", id, row, sections, ...compared };
       }
       case "items": {
         const part = this.lookup(message.key).entry.parts()[message.section];

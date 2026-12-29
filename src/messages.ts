@@ -94,7 +94,8 @@ export interface SourceRow {
 export type ToProcess =
   | { type: "list"; limit: number }
   | { type: "locate"; id: number; target: PluginRequestLink }
-  | { type: "detail"; id: number; key: string }
+  /** brief 只要回复和新增的历史，手机用。 */
+  | { type: "detail"; id: number; key: string; brief?: true }
   | { type: "items"; id: number; key: string; section: Section; from: number }
   | { type: "text"; id: number; key: string; section: Section; index: number; from: number }
   | { type: "search"; id: number; key: string; query: string }

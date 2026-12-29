@@ -20,7 +20,7 @@ const back = button("back", "back");
 const earlier = button("left", "earlierRequest");
 const later = button("right", "laterRequest");
 const detail = new Detail();
-const tools = h("div", { class: "tools", hidden: "" }, earlier, later, detail.find);
+const tools = h("div", { class: "tools", hidden: "" }, earlier, later, ...(window.briefRequests ? [] : [detail.find]));
 const nav = h("nav", {}, list.element, foot);
 let current: List | undefined;
 let pending: RequestRow[] = [];
@@ -155,7 +155,7 @@ function render() {
     shelf.hidden = !records;
     toggle.setAttribute("aria-expanded", String(records));
   });
-  foot.replaceChildren(...(total && remoteRuns ? [h("p", {}, () => t("someRemote"))] : []), ...(files.length ? [toggle, shelf] : []));
+  foot.replaceChildren(...(total && remoteRuns ? [h("p", {}, () => t("someRemote"))] : []), ...(files.length && !window.briefRequests ? [toggle, shelf] : []));
 }
 
 const span = (from: number, to = from) =>

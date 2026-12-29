@@ -1,4 +1,4 @@
-// 一次请求的内容。“这次请求”看数字、回复和新增内容，“完整内容”逐段看发送的全部。也用来显示整份原始记录。
+// 一次请求的内容。“这次请求”看数字、回复和新增内容，“完整内容”逐段看发送的全部，手机没有后者。也用来显示整份原始记录。
 import type { Added, Reply, Section, SectionPage } from "../messages.ts";
 import { ask } from "./channel.ts";
 import { h, icon } from "./dom.ts";
@@ -106,7 +106,7 @@ export class Detail {
     const version = ++this.version;
     let content;
     try {
-      content = await ask({ type: "detail", key }, "detail");
+      content = await ask({ type: "detail", key, ...(window.briefRequests && { brief: true }) }, "detail");
     } catch (error) {
       if (version === this.version && key !== this.key) this.message(note((error as Error).message));
       return;
@@ -148,14 +148,17 @@ export class Detail {
       ["stats", row, () => ({ element: stats(row) })],
       ["output", [row.state, page(content, "output")], () => output(content)],
       ["added", [added, history], () => addedBlock(row.key, added, history)],
-      ...REQUEST.map((name): [string, unknown, () => Block] =>
-        [name, [name !== "history" && changes[name], page(content, name)], () => ({ element: this.sent(name, content) })]),
-      ["raw", page(content, "raw"), () => this.records(content)],
+      ...(window.briefRequests ? [] : [
+        ...REQUEST.map((name): [string, unknown, () => Block] =>
+          [name, [name !== "history" && changes[name], page(content, name)], () => ({ element: this.sent(name, content) })]),
+        ["raw", page(content, "raw"), () => this.records(content)] satisfies [string, unknown, () => Block],
+      ]),
     ];
   }
 
   /** 两个页签。切换请求时停在同一个页签。 */
   private pages(blocks: Record<string, HTMLElement>) {
+    if (window.briefRequests) return Object.values(blocks);
     const { tags, stats, output, added, ...full } = blocks;
     const pages: Record<Tab, HTMLElement> = { request: h("div", {}, tags, stats, output, added), full: h("div", {}, ...Object.values(full)) };
     const names: Record<Tab, () => string> = { request: () => t("thisRequest"), full: () => t("full") };
