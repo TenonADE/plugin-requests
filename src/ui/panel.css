@@ -120,7 +120,8 @@ h3:has(> .fold-head) { margin: 0 -4px; }
 .field { padding: 8px 12px 0; color: var(--tn-text-tertiary); font-size: 12px; }
 .field + pre { padding-top: 2px !important; }
 .preview { flex: 1 1 0; min-width: 0; overflow: hidden; font-size: 12px; text-overflow: ellipsis; }
-.size { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.preview:empty { display: none; }
+.size { flex: none; margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; }
 .item-body { position: relative; margin: 2px 0 8px 18px; border-radius: var(--tn-radius-md); background: var(--tn-surface-code); }
 .item-tools { position: absolute; top: 2px; right: 2px; border-radius: var(--tn-radius-md); background: var(--tn-surface-code); }
 .item-body pre { max-height: 60vh; margin: 0; padding: 10px 36px 10px 12px; overflow: auto; color: var(--tn-text-body); font: 12px/1.6 var(--tn-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -49,6 +49,7 @@ nav { container-type: inline-size; }
 .search input { font-size: var(--tn-type-body); }
 .item-head { width: 100%; margin: 0; flex-wrap: wrap; gap: var(--tn-space-4); padding-block: var(--tn-space-4); }
 .kind, .size { max-width: 100%; white-space: normal; }
+.item-name { flex: 1 1 6em; }
 .preview { flex-basis: 4em; }
 .item-body, .match-section { margin-left: 0; }
 @media (max-height: 340px) {
