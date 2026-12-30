@@ -1,13 +1,14 @@
-// 一次请求的内容。“这次请求”看数字、回复和新增内容，“完整内容”逐段看发送的全部，手机没有后者。也用来显示整份原始记录。
+// 桌面请求详情。对比和跨请求查找只在用户选中时读取。
 import { addedFrom, type Added, type Reply, type Section, type SectionPage } from "../messages.ts";
 import { ask } from "./channel.ts";
+import { drawComparison } from "./compare.ts";
 import { h, icon } from "./dom.ts";
 import { itemElement, Items, link, note, textLoad } from "./items.ts";
 import { stats, tags } from "./stats.ts";
-import { comparison, noteText, sectionName, t } from "./text.ts";
+import { clock, comparison, day, noteText, sectionName, t } from "./text.ts";
 
 type Content = Extract<Reply, { type: "detail" }>;
-type Tab = "request" | "full";
+type Tab = "request" | "full" | "compare";
 /** 详情里独立更新的一块。grow 能接上新内容时返回 true，否则整块重建。 */
 interface Block { element: HTMLElement; ready?: Promise<unknown>; grow?(content: Content): boolean }
 
@@ -31,7 +32,9 @@ export class Detail {
   readonly search = h("div", { class: "search", hidden: "" });
   private readonly body = h("div", { class: "content" });
   private readonly results = h("div", { class: "content", hidden: "" });
+  private readonly scope = h("button", { type: "button", class: "scope", "aria-pressed": "false" }, () => t("allRequests"));
   private readonly query = h("input", { type: "text", placeholder: () => t("search"), "aria-label": () => t("search"), spellcheck: "false" });
+  private readonly select: (key: string) => void;
   /** 切换请求时保持展开的段。 */
   private readonly opened = new Set<Section>();
   private tab: Tab = "request";
@@ -42,9 +45,15 @@ export class Detail {
   /** 查找前看到的位置。 */
   private position = 0;
 
-  constructor() {
+  constructor(select: (key: string) => void) {
+    this.select = select;
     this.element.append(this.results, this.body);
-    this.search.append(this.query);
+    this.search.append(this.query, this.scope);
+    this.scope.onclick = () => {
+      this.scope.setAttribute("aria-pressed", String(this.scope.getAttribute("aria-pressed") !== "true"));
+      this.query.focus();
+      void this.runSearch();
+    };
     this.find.addEventListener("click", () => this.toggleSearch(!!this.search.hidden));
     this.search.addEventListener("keydown", event => {
       if (event.key !== "Escape") return;
@@ -80,11 +89,19 @@ export class Detail {
     if (!query || !key) return results.replaceChildren();
     results.replaceChildren(note(() => t("searching")));
     try {
-      const { matches, more } = await ask({ type: "search", key, query }, "found");
+      const all = this.scope.getAttribute("aria-pressed") === "true";
+      const { matches, more } = await ask({ type: "search", key, query, all }, "found");
       if (mine !== this.searches) return;
-      results.replaceChildren(...matches.map(({ section, index, item, snippet }) =>
-        h("div", { class: "match" }, h("div", { class: "match-section" }, () => sectionName(section)),
-          itemElement(item, textLoad(key, section, index), { query, snippet }))),
+      results.replaceChildren(...matches.map(({ section, index, item, snippet, key: source, at, number }) => {
+        const jump = source && link(() => [t("matchRequest"), "#" + number, at === undefined ? "" : day(at) + " " + clock(at)].filter(Boolean).join(" · "), async () => {
+          const found = await ask({ type: "reveal", key: source }, "located");
+          if (mine !== this.searches || !found.key) return;
+          this.toggleSearch(false);
+          this.select(found.key);
+        });
+        return h("div", { class: "match" }, jump, h("div", { class: "match-section" }, () => sectionName(section)),
+          itemElement(item, textLoad(source ?? key, section, index), { query, snippet }));
+      }),
       ...(matches.length ? [] : [note(() => t("noMatches"))]), ...(more ? [note(() => t("moreMatches"))] : []));
     } catch (error) {
       if (mine === this.searches) results.replaceChildren(note((error as Error).message));
@@ -106,7 +123,7 @@ export class Detail {
     const version = ++this.version;
     let content;
     try {
-      content = await ask({ type: "detail", key, ...(window.briefRequests && { brief: true }) }, "detail");
+      content = await ask({ type: "detail", key }, "detail");
     } catch (error) {
       if (version === this.version && key !== this.key) this.message(note((error as Error).message));
       return;
@@ -134,7 +151,7 @@ export class Detail {
     this.key = key;
     this.blocks.clear();
     for (const [name, block] of blocks) this.blocks.set(name, block);
-    this.body.replaceChildren(...this.pages(Object.fromEntries(blocks.map(([name, { element }]) => [name, element]))));
+    this.body.replaceChildren(...this.pages(content, Object.fromEntries(blocks.map(([name, { element }]) => [name, element]))));
     this.element.scrollTop = this.position = 0;
     if (this.query.value.trim()) void this.runSearch();
   }
@@ -148,24 +165,22 @@ export class Detail {
       ["stats", row, () => ({ element: stats(row) })],
       ["output", [row.state, page(content, "output")], () => output(content)],
       ["added", [added, history], () => addedBlock(row.key, added, history)],
-      ...(window.briefRequests ? [] : [
-        ...REQUEST.map((name): [string, unknown, () => Block] =>
+      ...REQUEST.map((name): [string, unknown, () => Block] =>
           [name, [name !== "history" && changes[name], page(content, name)], () => ({ element: this.sent(name, content) })]),
-        ["raw", page(content, "raw"), () => this.records(content)] satisfies [string, unknown, () => Block],
-      ]),
+      ["raw", page(content, "raw"), () => this.records(content)],
     ];
   }
 
-  /** 两个页签。切换请求时停在同一个页签。 */
-  private pages(blocks: Record<string, HTMLElement>) {
-    if (window.briefRequests) return Object.values(blocks);
+  /** 切换请求时停在同一个页签。 */
+  private pages(content: Content, blocks: Record<string, HTMLElement>) {
     const { tags, stats, output, added, ...full } = blocks;
-    const pages: Record<Tab, HTMLElement> = { request: h("div", {}, tags, stats, output, added), full: h("div", {}, ...Object.values(full)) };
-    const names: Record<Tab, () => string> = { request: () => t("thisRequest"), full: () => t("full") };
+    const pages: Record<Tab, HTMLElement> = { request: h("div", {}, tags, stats, output, added), full: h("div", {}, ...Object.values(full)), compare: h("div", { class: "compare" }) };
+    const names: Record<Tab, () => string> = { request: () => t("thisRequest"), full: () => t("full"), compare: () => t("compare") };
     const tabs = Object.keys(pages) as Tab[];
     const buttons = tabs.map(tab => h("button", { class: "tab", type: "button", "data-tab": tab }, names[tab]));
     const apply = () => tabs.forEach((tab, index) => {
       pages[tab].hidden = tab !== this.tab;
+      if (this.tab === "compare" && tab === "compare" && !pages.compare.childElementCount) void drawComparison(pages.compare, content);
       buttons[index]!.setAttribute("aria-pressed", String(tab === this.tab));
     });
     buttons.forEach((button, index) => button.addEventListener("click", () => {

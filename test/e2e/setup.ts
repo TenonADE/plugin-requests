@@ -14,7 +14,7 @@ export const shot = (page: Page, name: string) => page.screenshot({ path: join(s
 
 /** sessions 是各 Agent 新建任务时用的原生会话 ID，usage 是它们上报的请求用量，省略时报一条对不上记录的。 */
 export async function run(prepare: (home: string) => void, sessions: Record<string, string>, use: (page: Page, home: string) => Promise<void>,
-  usage: Record<string, UsageRequest[]> = {}) {
+  usage: Record<string, UsageRequest[]> = {}, turn?: { text: string; start: number; end: number }) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "tn-u-")));
   const sockets = new Set<Socket>();
   const owner = createServer(socket => {
@@ -22,7 +22,7 @@ export async function run(prepare: (home: string) => void, sessions: Record<stri
     socket.once("close", () => sockets.delete(socket));
   }).listen(join(home, "owner.sock"));
   await once(owner, "listening");
-  const env = { ...process.env, TENON_HOME: home, HOME: home, TN_SESSIONS: JSON.stringify(sessions), TN_USAGE: JSON.stringify(usage) } as NodeJS.ProcessEnv;
+  const env = { ...process.env, TENON_HOME: home, HOME: home, TN_SESSIONS: JSON.stringify(sessions), TN_USAGE: JSON.stringify(usage), TN_TURN: JSON.stringify(turn) } as NodeJS.ProcessEnv;
   for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "ANTIGRAVITY_HOME", "GROK_HOME"]) delete env[name];
   let app: ElectronApplication | undefined;
   let daemon: ReturnType<typeof fork> | undefined;
@@ -36,7 +36,7 @@ export async function run(prepare: (home: string) => void, sessions: Record<stri
     const { runtimes } = tenon(home, "runtimes") as { runtimes: { id: string; harness: string }[] };
     for (const { id, harness } of runtimes) {
       const session = tenon(home, "session", "create", "--project", project, "--runtime", id, "--title", harness);
-      tenon(home, "send", session.id, "看看这个项目");
+      tenon(home, "send", session.id, turn?.text ?? "看看这个项目");
     }
     app = await launchDesktop(home, home);
     const page = await app.firstWindow();

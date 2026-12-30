@@ -68,20 +68,24 @@ function match(listed: Listed[], records: UsageRecord[]) {
 
 export function rowsFor(source: Source, index: number, records: UsageRecord[], child = false) {
   const listed: Listed[] = [];
-  for (const { reader } of source.files) {
+  for (const [fileIndex, { reader }] of source.files.entries()) {
     let previous: Entry | undefined;
     for (const entry of reader.entries) {
       const row: RequestRow = { ...entry.row, key: index + ":" + entry.row.key, action: action(entry.output) };
       if (child) row.subagent = true;
-      if (row.turn) row.turn = { ...row.turn, key: source.harness + ":" + source.id + ":" + row.turn.key };
+      if (row.subagent) row.child = { key: index + ":" + fileIndex, title: row.turn?.title };
+      if (row.turn) row.turn = { ...row.turn, key: index + ":" + fileIndex + ":" + row.turn.key };
       if (!entry.compacted && missed(row, previous?.row)) row.cacheMiss = true;
       listed.push({ row, entry, previous });
       previous = entry;
     }
   }
   match(listed, records);
-  const turns = new Map<string, RequestRow["turn"]>();
+  // 一个原生线程可以被多次唤醒。只有整份文件归属唯一，才能补全未匹配的行。
+  const owner = child && records.length && records.every(record => record.childSessionId === records[0]!.childSessionId &&
+    record.parentTurnId === records[0]!.parentTurnId) ? records[0] : undefined;
   for (const { row, usage } of listed) {
+    if (owner?.childSessionId) row.child = { key: owner.childSessionId, turnId: owner.parentTurnId, title: row.child?.title };
     if (!usage) continue;
     const { durationMs, firstTokenMs } = usage.request;
     if (durationMs !== undefined) {
@@ -92,10 +96,7 @@ export function rowsFor(source: Source, index: number, records: UsageRecord[], c
       row.firstTokenMs = firstTokenMs;
       if (durationMs === undefined && row.ms !== undefined) row.approximate = true;
     }
-    if (usage.turnId && !row.subagent && row.turn && !turns.has(usage.turnId)) turns.set(usage.turnId, row.turn);
-  }
-  for (const { row, usage } of listed) {
-    if (usage?.turnId) row.turn = turns.get(usage.turnId) ?? row.turn ?? { key: usage.turnId };
+    if (!row.turn && usage.turnId) row.turn = { key: usage.turnId };
   }
   return listed;
 }

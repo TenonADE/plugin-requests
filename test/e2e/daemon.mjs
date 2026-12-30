@@ -1,10 +1,14 @@
 // 只有 Agent 是模拟的，原生会话 ID 由用例指定，对应自编的本机记录。在 desktop 仓的目录下运行。
 import { resolve } from "node:path";
+import { mock } from "node:test";
 
 const { startDaemon } = await import(resolve("../daemon/dist/api/server.js"));
 const { Items } = await import(resolve("../daemon/dist/runtime/items.js"));
 
 const usage = JSON.parse(process.env.TN_USAGE);
+// 轮次起止与模拟的原生记录对齐，采用父轮次的实际时钟，工具和子任务可能并行。
+const timing = process.env.TN_TURN && JSON.parse(process.env.TN_TURN);
+if (timing) mock.method(Date, "now", () => timing.start);
 const drivers = Object.entries(JSON.parse(process.env.TN_SESSIONS)).map(([harness, nativeSessionId]) => {
   const session = {
     nativeSessionId,
@@ -15,6 +19,7 @@ const drivers = Object.entries(JSON.parse(process.env.TN_SESSIONS)).map(([harnes
       for (const request of usage[harness] ?? [{ at: Date.now(), model: "demo", inputTokens: 1, outputTokens: 1 }]) {
         yield { type: "UsageUpdated", inputTokens: request.inputTokens, outputTokens: request.outputTokens, request };
       }
+      if (timing) Date.now.mock.mockImplementation(() => timing.end);
       yield { type: "TurnEnded", status: "completed" };
     },
     async cancelTurn() {},

@@ -86,6 +86,7 @@ export class PiReader implements Reader {
     const request: RequestRow = {
       key: node.id, harness: "pi", turn: node.turn, at, model: string(message.model),
       ms: reported ?? (at && end ? end - at : undefined), ...(reported === undefined && { approximate: true as const }),
+      costUsd: number(object(usage.cost).total),
       input: number(usage.input), cacheRead: number(usage.cacheRead), cacheWrite: number(usage.cacheWrite), output: number(usage.output),
       state: stopReason === "error" || stopReason === "aborted" ? "failed" : "done",
     };

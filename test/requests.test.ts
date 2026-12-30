@@ -230,7 +230,7 @@ test("面板：合并快照和用量记录里的会话，按时间列出，能�
   const detail = await ask({ type: "detail", key: "0:r2" }, "detail");
   assert.deepEqual(detail.sections.map(({ name, total }) => [name, total]), [["params", 1], ["system", 1], ["tools", 1], ["history", 5], ["output", 1], ["raw", 2]]);
   assert.deepEqual(await ask({ type: "text", key: "0:r2", section: "history", index: 0, from: 3 }, "text"), { type: "text", id: 2, text: "README", total: 9 });
-  // 手机只取回复和新增的历史。
+  // 兼容旧版只要回复和新增历史的入口。
   const brief = await ask({ type: "detail", key: "0:r2", brief: true }, "detail");
   assert.deepEqual(brief.added, detail.added);
   assert.deepEqual(brief.sections.map(({ name, from, total, items }) => [name, from, total, items.length]), [["history", 3, 5, 2], ["output", 0, 1, 1]]);
@@ -241,6 +241,10 @@ test("面板：合并快照和用量记录里的会话，按时间列出，能�
   assert.ok(first.sections[0]!.items.length);
   const { matches } = await ask({ type: "search", key: "0:r2", query: "示例" }, "found");
   assert.deepEqual(matches.map(({ section, index }) => [section, index]), [["history", 3], ["output", 0]]);
+  const across = await ask({ type: "search", key: "0:r2", query: "pnpm test", all: true }, "found");
+  assert.deepEqual(across.matches.map(m => [m.key, m.section]), [["1:resp1", "output"]]);
+  assert.equal((await ask({ type: "reveal", key: "1:resp1" }, "located")).key, "1:resp1");
+  assert.deepEqual((await ask({ type: "diff", key: "0:r2" }, "diff")).items, []);
   assert.equal((await ask({ type: "lines", source: 0, file: 0, from: 1 }, "lines")).items[0]!.name, "api-request-shape");
   assert.equal((await ask({ type: "detail", key: "0:none" }, "failed")).type, "failed");
   await stop();

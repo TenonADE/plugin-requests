@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { UsageRecord, UsageRequest } from "@tenonade/protocol";
-import { compare } from "../src/compare.ts";
+import { compare, differences } from "../src/compare.ts";
 import { speed, type RequestRow, type ToPage } from "../src/messages.ts";
+import { summarize } from "../src/metrics.ts";
 import { Panel } from "../src/panel.ts";
 import { call, result, turn } from "../src/records/record.ts";
 import { rowsFor, type Listed } from "../src/rows.ts";
@@ -177,6 +178,13 @@ test("比较完整工具定义和参数，忽略键序与压缩范围，保留 e
   ));
   const rows = rowsFor(await open("claude", "change"), 0, []);
   assert.deepEqual((await details(rows[1]!)).changes, { system: "unchanged", tools: "changed", params: "unchanged" });
+  const tool = await differences(rows[1]!.entry, rows[0]!.entry);
+  assert.equal(tool.items.length, 1);
+  assert.equal(tool.items[0]!.path, "Read.description");
+  assert.match(tool.items[0]!.after!, /^…a+b$/);
+  assert.deepEqual(await differences(rows[2]!.entry, rows[1]!.entry), {
+    items: [{ section: "params", path: "output_config.effort", before: "high", after: "low" }], more: false,
+  });
   assert.deepEqual(await details(rows[2]!), { added: { status: "compacted" },
     changes: { system: "unchanged", tools: "unchanged", params: "changed" } });
 });
@@ -274,7 +282,36 @@ test("主线与子 Agent 只匹配各自的用量，计时不全不推算速度"
     [[2000, 10, undefined], [1020, undefined, undefined]]);
   assert.equal(rows[3]!.row.firstTokenMs, 30);
   const grok = rowsFor(await open("grok", GROK), 1, []);
+  const { input, output, count, partial } = summarize({ key: "g", rows: grok.map(e => e.row) });
+  assert.deepEqual([input, output, count, partial], [100, 9, 2, false]);
   // 跳过上一次的回复，从工具结果开始。
   assert.deepEqual((await details(grok[1]!)).added, { status: "added", from: 3 });
   assert.deepEqual(grok[1]!.entry.parts().history.notes, ["inferred"]);
+});
+
+test("大快照退回最近一页，沿用父轮次和用户标题，不用子线程的时间推断归属", async t => {
+  const limits: (number | undefined)[] = [];
+  const messages: ToPage[] = [];
+  const panel = new Panel({
+    log: assert.fail, push: async message => { messages.push(message); },
+    request: async command => {
+      if (command.type === "GetSnapshot") {
+        limits.push(command.limit);
+        if (!command.limit) throw new Error("Snapshot exceeds 1 MiB");
+        return { entities: [{ type: "Turn", id: "t", text: "", startedAt: 100, endedAt: 3100 }],
+          items: [{ type: "userMessage", turnId: "t", text: "用户标题" }],
+          outsideItems: [{ type: "subagent", turnId: "t", childSessionId: "child", task: "核对" }] };
+      }
+      return { requests: [{ ...usage(10), runtimeId: "d:codex:default", childSessionId: "child", nativeSessionId: CODEX }] };
+    },
+  }, { sessionId: "s", cwd: home });
+  t.after(() => panel.close());
+  await panel.receive({ type: "list", limit: 100 });
+  assert.deepEqual(limits, [undefined, 500]);
+  const message = messages.find(m => m.type === "list")!;
+  assert.equal(message.rows.length, 2);
+  for (const row of message.rows) {
+    assert.deepEqual([row.turn?.title, row.child?.title, row.turn?.key], ["用户标题", "核对", "t"]);
+    assert.equal(row.firstTokenMs, undefined);
+  }
 });
