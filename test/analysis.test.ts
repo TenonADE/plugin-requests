@@ -68,7 +68,7 @@ test("手机只收短编号和摘要，展开传白名单字段，重复刷新�
   assert.equal(first.type, "summary");
   assert.equal(first.updated[0]!.title, "看下项目");
   const key = first.keys![0]!;
-  feed.open.add(key);
+  feed.expand(key, true);
   await update();
   const steps = messages.pop()!;
   assert.equal(steps.type, "steps");
@@ -82,13 +82,20 @@ test("手机只收短编号和摘要，展开传白名单字段，重复刷新�
   await update();
   assert.deepEqual(messages.map(m => m.type === "steps" ? [m.start, m.rows.length] : m.keys), [undefined, [2, 1]]);
   messages.length = 0;
-  feed.open.delete(key);
+  feed.expand(key, false);
   rows.push(make("last", { turn }));
   await update();
   assert.deepEqual(messages.map(m => m.type), ["summary"]);
-  feed.open.add(key);
+  feed.expand(key, true);
   await update();
   assert.equal(messages.at(-1)!.type, "steps");
+  messages.length = 0;
+  // 收起和再次展开之间不一定有一次推送，客户端已经清除了上一次的操作。
+  feed.expand(key, false);
+  feed.expand(key, true);
+  await update();
+  assert.equal(messages[0]?.type, "steps");
+  if (messages[0]?.type === "steps") assert.equal(messages[0].start, 0);
 });
 
 test("即使直接给基础面板发消息，也不会返回桌面请求详情或原始行", async t => {

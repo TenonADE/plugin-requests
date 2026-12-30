@@ -1,7 +1,6 @@
 // 手机上的请求面板仅接收轮次概览和选中的操作记录，不加载桌面详情页。
 import type { PanelEnvironment, PanelToPage } from "@tenonade/protocol/panel";
 import type { BasicMessage, BasicRow, ToPage, TurnSummary } from "../messages.ts";
-import { groupsOf, summarize } from "../metrics.ts";
 import { h, icon } from "./dom.ts";
 import { laneLabel, laneUsage, metrics, trend } from "./overview.ts";
 import { day, duration, minute, rate, t, tokens, toolName } from "./text.ts";
@@ -26,7 +25,6 @@ const summaries = new Map<string, TurnSummary>();
 const expanded = new Map<string, BasicRow[]>();
 let keys: string[] = [];
 let total = 0;
-let old = false;
 let timer = 0;
 let first = true;
 
@@ -70,14 +68,13 @@ function render() {
     const steps = expanded.get(key);
     const title = item.subagent ? t("agent") : item.source ? t("continued") : item.title || t("turnUnnamed");
     const head = h("button", { class: "group-head", type: "button", "aria-expanded": String(!!steps) },
-      !old && icon("chevron"), h("span", { class: "group-title" }, title),
+      icon("chevron"), h("span", { class: "group-title" }, title),
       h("span", { class: "took" }, item.ms !== undefined ? duration(item.ms) : ""),
       h("span", { class: "meta" }, [
         item.at === undefined ? "" : minute(item.at), t("count", item.count),
         item.failed ? t("failures", item.failed) : "", item.misses ? t("misses", item.misses) : "",
         item.open || item.state === "running" ? t("stateOpen") : "",
       ].filter(Boolean).join(" · ")));
-    head.disabled = old;
     head.onclick = () => {
       if (steps) expanded.delete(key);
       else expanded.set(key, []);
@@ -134,12 +131,7 @@ window.panelReceive = message => {
       if (data.type !== "reading") clearTimeout(timer);
       if (data.type === "summary" || data.type === "steps") update(data);
       if (data.type === "remote") list.replaceChildren(h("div", { class: "note" }, t("remote")));
-      // 旧版电脑一次推送整页，仅读取列表的基本统计，不发内容查询。
-      if (data.type === "list" && !data.more) {
-        old = true;
-        const groups = groupsOf(data.rows).map(summarize);
-        update({ type: "summary", keys: groups.map(row => row.key), total: groups.length, updated: groups });
-      }
+      if (data.type === "list") return post({ type: "failed" });
       post({ type: "received" });
       break;
     }

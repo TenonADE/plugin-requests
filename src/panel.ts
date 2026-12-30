@@ -193,10 +193,8 @@ export class Panel {
   async receive(message: ToProcess) {
     if (this.basic) {
       if (message.type === "list") this.basic.limit = Math.max(this.basic.limit, Math.min(2000, message.limit));
-      else if (message.type === "expand") {
-        if (message.open) this.basic.open.add(message.key);
-        else this.basic.open.delete(message.key);
-      } else return;
+      else if (message.type === "expand") this.basic.expand(message.key, message.open);
+      else return;
       await this.updating;
       return this.sendList();
     }

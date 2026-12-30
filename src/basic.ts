@@ -19,7 +19,8 @@ function basicRow(row: RequestRow, children: Map<string, number>): BasicRow {
 
 export class BasicFeed {
   limit = 20;
-  readonly open = new Set<string>();
+  private readonly pages = new Map<string, { sent: string[] }>();
+  private order?: string;
   private last = new Map<string, string>();
   private readonly ids = new Map<string, string>();
 
@@ -28,8 +29,12 @@ export class BasicFeed {
     if (!this.ids.has(key)) this.ids.set(key, String(this.ids.size + 1));
     return this.ids.get(key)!;
   }
-  private order?: string;
-  private pages = new Map<string, string[]>();
+
+  expand(key: string, open: boolean) {
+    // 收起立刻作废旧缓存。在途推送即使晚到，也不会覆盖重开后的状态。
+    if (open) this.pages.set(key, { sent: [] });
+    else this.pages.delete(key);
+  }
 
   async update(rows: RequestRow[], push: (message: BasicMessage) => Promise<unknown>) {
     const all = groupsOf(rows);
@@ -54,20 +59,22 @@ export class BasicFeed {
       this.order = order;
       this.last = next;
     }
-    for (const id of this.pages.keys()) if (!next.has(id) || !this.open.has(id)) this.pages.delete(id);
+    for (const id of this.pages.keys()) if (!next.has(id)) this.pages.delete(id);
     for (const { key, rows } of visible) {
-      if (!this.open.has(key)) continue;
+      const page = this.pages.get(key);
+      if (!page) continue;
       const children = new Map<string, number>();
       const list = rows.map(row => basicRow(row, children));
       const fresh = list.map(item => JSON.stringify(item));
-      const old = this.pages.get(key) ?? [];
+      const old = page.sent;
       let first = 0;
       while (first < fresh.length && old[first] === fresh[first]) first++;
       if (first === fresh.length && first === old.length) continue;
       for (let i = first; i < Math.max(first + 1, list.length); i += 200) {
+        if (this.pages.get(key) !== page) break;
         await push({ type: "steps", key, start: i, rows: list.slice(i, i + 200) });
       }
-      this.pages.set(key, fresh);
+      page.sent = fresh;
     }
   }
 }

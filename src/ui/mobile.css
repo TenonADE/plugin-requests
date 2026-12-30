@@ -11,7 +11,6 @@ body:not([data-empty]) nav { border: 0; }
 .list { padding: var(--tn-space-8); }
 .basic-turn { border-bottom: 1px solid var(--tn-border-subtle); padding-block: var(--tn-space-8); }
 .basic-turn .group-head { min-height: 44px; }
-.basic-turn .group-head:disabled .group-title { grid-column: 2; }
 .basic-turn .group-body { margin: 0 0 4px 20px; }
 .basic-turn .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.2em, 1fr)); gap: 8px; }
 .basic-turn .summary b { font-size: var(--tn-type-ui); }
