@@ -3,12 +3,47 @@ import type { Harness, Kind, Note, Section } from "../messages.ts";
 
 /** {} 换成传入的值。英文用 | 分开单数和复数。 */
 const zh = {
+  mainAgent: "主 Agent",
+  agent: "子 Agent",
+  turnUnnamed: "未命名轮次",
+  generation: "生成",
+  generationSpeed: "生成速度",
+  latency: "首字",
+  latencyMedian: "首字中位数",
+  timings: "耗时分析",
+  toolsTime: "执行工具",
+  approvals: "等待确认",
+  modelTime: "模型",
+  parallelNote: "同一时间可能有多项在运行，耗时不累加。请求位置按记录估算，留白表示没有计时。",
+  trend: "上下文变化",
+  contextLabel: "按主线请求的输入量绘制，点选查看这次请求。",
+  trendBrief: "主线请求输入",
+  partial: "部分数据",
+  failedFilter: "异常",
+  spike: "增长最多",
+  slowest: "首字最慢",
+  slowRate: "生成最慢",
+  filter: "定位请求",
+  compare: "与上次对比",
+  addedField: "新增", removedField: "已移除",
+  previousValue: "上次",
+  nextValue: "本次",
+  noDiff: "与上次相比没有变化",
+  newRequest: "这是该记录的首次请求",
+  addedCount: "本次新增 {} 条消息",
+  differencesLimited: "只展示前 100 处变化。",
+  noData: "没有可比较的数据",
+  allRequests: "跨请求查找",
+  matchRequest: "查看这次请求",
+  cost: "费用",
+  tokensUsed: "累计输入",
+  threadCount: "{} 个子 Agent",
   requests: "请求列表", reading: "正在读取记录…", empty: "这个对话还没有请求", emptyDesc: "Agent 开始回复后，每次请求会出现在这里。",
   noFile: "没有找到记录", noFileDesc: "Agent 自己的记录可能已被清理，或还没有写入。",
   remote: "请在另一台电脑上查看", remoteDesc: "这个对话的 Agent 在另一台电脑上运行，请求记录也保存在那里。",
   someRemote: "有一部分在另一台电脑上运行，请到那台电脑查看。", unreadable: "没有认出这份记录里的请求，可以直接看原始记录。",
   older: "显示更早的", pick: "选择一次请求查看内容", back: "返回列表",
-  turn: "一轮对话", count: "{} 次请求", loaded: "已加载 {} 次请求", colon: "：",
+  count: "{} 次请求", loaded: "已加载 {} 次请求", colon: "：",
   taskDone: "后台任务结束", taskFailed: "后台任务失败", receipt: "委派交回", approval: "委派等待审批", continued: "自动继续",
   tidied: "整理了上下文", switched: "换成 {}", misses: "{} 次缓存没命中", failures: "{} 次未完成",
   request: "请求", took: "用时", speedUnit: "token/秒", steps: "共 {} 步", reply: "回复", outputTokens: "输出", hitRate: "缓存命中", context: "上下文",
@@ -26,12 +61,47 @@ const zh = {
   copy: "复制", loading: "正在读取…", failed: "读取失败，请再试一次", disconnected: "连接已断开",
 };
 const en: Record<keyof typeof zh, string> = {
+  mainAgent: "Main agent",
+  agent: "Subagent",
+  turnUnnamed: "Untitled turn",
+  generation: "Generation",
+  generationSpeed: "Generation speed",
+  latency: "First token",
+  latencyMedian: "Median first token",
+  timings: "Timing",
+  toolsTime: "Tools",
+  approvals: "Approval",
+  modelTime: "Model",
+  parallelNote: "Concurrent work overlaps. Request positions are approximate. Blank periods have no timing.",
+  trend: "Context trend",
+  contextLabel: "Main request input sizes. Choose a point to inspect its request.",
+  trendBrief: "Main request input",
+  partial: "Partial",
+  failedFilter: "Issues",
+  spike: "Most growth",
+  slowest: "Longest wait",
+  slowRate: "Slowest rate",
+  filter: "Find a request",
+  compare: "Compare",
+  addedField: "Added", removedField: "Removed",
+  previousValue: "Previous",
+  nextValue: "Current",
+  noDiff: "No changes",
+  newRequest: "First request in this record",
+  addedCount: "{} new messages",
+  differencesLimited: "Showing the first 100 changes.",
+  noData: "No comparable data",
+  allRequests: "Search across requests",
+  matchRequest: "Open request",
+  cost: "Cost",
+  tokensUsed: "Total input",
+  threadCount: "{} subagents",
   requests: "Requests", reading: "Reading records…", empty: "No requests in this chat yet", emptyDesc: "Each request will appear here once the agent starts replying.",
   noFile: "No records found", noFileDesc: "The agent's own records may have been cleaned up, or not written yet.",
   remote: "View this on the other computer", remoteDesc: "This chat's agent runs on another computer, and its request records are kept there.",
   someRemote: "Part of this chat ran on another computer. View those requests there.", unreadable: "No requests were recognized in these records. You can read the raw records instead.",
   older: "Show earlier", pick: "Select a request to see what was sent", back: "Back to list",
-  turn: "Conversation turn", count: "{} request|{} requests", loaded: "{} request loaded|{} requests loaded", colon: ": ",
+  count: "{} request|{} requests", loaded: "{} request loaded|{} requests loaded", colon: ": ",
   taskDone: "Background task ended", taskFailed: "Background task failed", receipt: "Delegation returned", approval: "Delegation waiting for approval", continued: "Continued automatically",
   tidied: "Context tidied up", switched: "Switched to {}", misses: "Cache missed|Cache missed {} times", failures: "{} not finished",
   request: "Request", took: "Time", speedUnit: "tokens/s", steps: "{} step|{} steps", reply: "Reply", outputTokens: "Output", hitRate: "From cache", context: "Context",
@@ -80,7 +150,7 @@ const comparisons: Record<"zh" | "en", Record<"compacted" | "mismatch", string>>
 };
 export const harnessNames: Record<Harness, string> = { claude: "Claude", codex: "Codex", pi: "Pi", agy: "agy", grok: "Grok" };
 
-const locale = () => window.tenonPanel.environment.locale;
+const locale = () => window.tenonPanel?.environment.locale ?? (document.documentElement.lang === "zh" ? "zh" : "en");
 export type TextKey = keyof typeof zh;
 export function t(key: TextKey, value: number | string = "") {
   const [one = "", many = one] = (locale() === "zh" ? zh : en)[key].split("|");
@@ -102,6 +172,7 @@ export const count = (value: number) => value.toLocaleString(language());
 export const rate = (value: number) => t("speed", value < 10 ? Math.round(value * 10) / 10 : Math.round(value));
 export function duration(ms: number) {
   const [minute, second] = locale() === "zh" ? [" 分 ", " 秒"] : ["m ", "s"];
+  if (ms < 100) return Math.round(ms) + (locale() === "zh" ? " 毫秒" : "ms");
   if (ms < 59_950) return (ms / 1000).toFixed(1) + second;
   const seconds = Math.round(ms / 1000);
   return Math.floor(seconds / 60) + minute + seconds % 60 + second;

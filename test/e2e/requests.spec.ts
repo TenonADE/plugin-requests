@@ -134,7 +134,7 @@ test("一轮一行从旧到新，点开看每次请求，再看数字、回复�
     await expect(heads(page).nth(0)).toContainText("早先的一轮");
     await expect(heads(page).nth(0)).toContainText("已加载 96 次请求");
     // 3 次请求共输出 1,874，生成 18.4 秒。从第一次发出到最后一次回复共 22 秒。
-    await expect(heads(page).nth(1)).toHaveText("整理列表22.0 秒23:58 · 3 次请求 · 102 token/秒1 次缓存没命中");
+    await expect(heads(page).nth(1)).toHaveText("整理列表22.0 秒23:58 · 3 次请求102 token/秒1 次缓存没命中");
     await expect(heads(page).nth(2)).toHaveText("写一份清单1.0 秒00:01 · 1 次请求");
     await expect(rows(page).filter({ visible: true })).toHaveCount(1);
     const rest = () => web(page).locator(".list").evaluate(({ scrollHeight, scrollTop, clientHeight }) => Math.round(scrollHeight - scrollTop - clientHeight));
@@ -143,8 +143,10 @@ test("一轮一行从旧到新，点开看每次请求，再看数字、回复�
     await expect(web(page).locator(".date").filter({ visible: true })).toHaveText(["12月27日", "12月28日"]);
     await heads(page).nth(1).click();
     const list = rows(page).filter({ visible: true });
-    await expect(list).toHaveText(["Read a.ts共 2 步938.0 秒", "缓存没命中Edit a.ts1189.9 秒", "回复：改好了small-demo532.0 秒", /^回复：第 1 条/]);
-    await expect(web(page).locator(".summary").filter({ visible: true }).first()).toHaveText("输出1.9k缓存命中63%上下文10k → 10k");
+    await expect(list).toHaveText(["Read a.ts共 2 步0.5 秒938.0 秒", "缓存没命中Edit a.ts0.7 秒1189.9 秒", "回复：改好了small-demo0.3 秒532.0 秒", /^回复：第 1 条/]);
+    await expect(web(page).locator(".summary").filter({ visible: true }).first()).toHaveText("累计输入30k输出1.9k缓存命中63%首字中位数0.5 秒生成速度102 token/秒");
+    await expect(web(page).locator(".trend").filter({ visible: true }).first()).toHaveText("上下文变化10k → 10k");
+    await web(page).getByText("耗时分析", { exact: true }).click();
     await shot(page, "requests-rounds");
 
     // 加载更早的请求，接着又来了新请求，看到的位置都不动。
@@ -195,6 +197,9 @@ test("一轮一行从旧到新，点开看每次请求，再看数字、回复�
     await expect(section(page, "added").locator(".item")).toHaveCount(120);
     await tab(page, "完整内容");
     await expect(fold(page, "tools")).toContainText("有变化");
+    await tab(page, "与上次对比");
+    await expect(web(page).locator(".compare")).toContainText("新的系统提示");
+    await shot(page, "requests-compare");
     await tab(page, "这次请求");
     const reply = section(page, "output").locator(".reply-text");
     await expect(reply).not.toContainText("第 13 条");
@@ -224,7 +229,7 @@ test("一轮一行从旧到新，点开看每次请求，再看数字、回复�
     expect(Math.abs(await top(item) - spot)).toBeLessThanOrEqual(1);
     await web(page).getByRole("button", { name: "返回列表" }).click();
     await expect(web(page).locator('[aria-current="true"]')).toBeFocused();
-  }, { claude: usage });
+  }, { claude: usage }, { text: "整理列表", start: T, end: T + 22_000 });
 });
 
 test("从别处跳到某次请求，找不到时说明，以后来的为准", async () => {

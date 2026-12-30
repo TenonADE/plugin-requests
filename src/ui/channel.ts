@@ -2,7 +2,7 @@
 import type { Reply, ToProcess } from "../messages.ts";
 import { t } from "./text.ts";
 
-type Ask = Exclude<ToProcess, { type: "list" }>;
+type Ask = Exclude<ToProcess, { type: "list" | "expand" }>;
 type WithoutId<T> = T extends { id: number } ? Omit<T, "id"> : never;
 type Answer<T extends Reply["type"]> = Extract<Reply, { type: T }>;
 

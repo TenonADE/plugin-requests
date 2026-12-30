@@ -1,9 +1,11 @@
 // 一次打开的面板：找到当前任务用过的原生会话，回答网页的请求，记录有新内容时推送。
-import type { ListUsageRequests, PluginContext, PluginRequestLink, Run, UsageRecord, UsageRequestPage } from "@tenonade/protocol";
+import type { ListUsageRequests, PluginContext, PluginRequestLink, Run, Snapshot, UsageRecord, UsageRequestPage } from "@tenonade/protocol";
 import type { HostRequest } from "@tenonade/protocol/plugin-rpc";
-import { addedFrom, SECTIONS, type Harness, type ItemRow, type Match, type Section, type SectionPage, type ToPage, type ToProcess } from "./messages.ts";
-import type { Entry, Item, Part } from "./records/record.ts";
-import { compare } from "./compare.ts";
+import { addedFrom, SECTIONS, type Harness, type ItemRow, type Match, type RequestRow, type Section, type SectionPage, type ToPage, type ToProcess } from "./messages.ts";
+import type { Item, Part } from "./records/record.ts";
+import { BasicFeed } from "./basic.ts";
+import { linkTurns, TurnIndex } from "./turns.ts";
+import { compare, differences } from "./compare.ts";
 import { rowsFor, type Listed } from "./rows.ts";
 import { contents, Source } from "./source.ts";
 
@@ -42,7 +44,13 @@ export class Panel {
   private timer?: NodeJS.Timeout;
   private closed = false;
 
-  constructor(host: Host, context: PluginContext) {
+  private searchId?: number;
+  private index?: TurnIndex;
+  private paged = false;
+  private basic?: BasicFeed;
+
+  constructor(host: Host, context: PluginContext, basic = false) {
+    if (basic) this.basic = new BasicFeed();
     this.host = host;
     this.sessionId = context.sessionId!;
     // Agent 在别的电脑上运行的任务没有目录，记录也在那台电脑上。
@@ -71,8 +79,9 @@ export class Panel {
 
   private async refresh(count: number) {
     if (!count) await this.host.push({ type: "reading" });
-    if (count % RUNS_EVERY === 0) await this.find();
-    let changed = await this.readUsage() || count === 0;
+    const refresh = count % RUNS_EVERY === 0;
+    if (refresh) await this.find();
+    let changed = await this.readUsage() || refresh;
     for (const source of this.sources.values()) changed = await source.refresh() || changed;
     if (changed) await this.list();
   }
@@ -84,13 +93,19 @@ export class Panel {
     if (!this.sources.has(key)) {
       this.sources.set(key, Object.assign(new Source(harness as Harness, nativeSessionId), { child, records: [] as UsageRecord[] }));
     }
-    return this.sources.get(key);
+    const source = this.sources.get(key)!;
+    if (!child) source.child = false;
+    return source;
   }
 
   private async find() {
-    // 对话很长时快照会超过帧上限，这时只靠用量记录里的原生会话 ID。
-    const snapshot = await this.host.request({ type: "GetSnapshot", sessionId: this.sessionId }).catch(() => undefined) as
-      { entities: { type: string }[] } | undefined;
+    // 整份快照超过 1 MiB 时改取最近一页，旧轮次仍按原生记录和用量归属。
+    const read = (limit?: number) => this.host.request({ type: "GetSnapshot", sessionId: this.sessionId, limit }) as Promise<Snapshot>;
+    const snapshot = await (this.paged ? read(500) : read().catch(() => {
+      this.paged = true;
+      return read(500);
+    })).catch(() => undefined);
+    if (snapshot) this.index = new TurnIndex(snapshot);
     const own = (snapshot?.entities ?? []).filter((entity): entity is Run => entity.type === "Run");
     this.remoteRuns = own.filter(run => run.peerId).length;
     for (const run of own) if (!run.peerId) this.register(run);
@@ -131,6 +146,7 @@ export class Panel {
       this.limit = Math.max(this.limit, all.length - hidden);
     }
     this.listed = all.sort((a, b) => a.at - b.at).map(({ listed }) => listed);
+    linkTurns(this.listed, this.index);
     await this.sendList();
   }
 
@@ -142,23 +158,47 @@ export class Panel {
   }
 
   private async pushList() {
+    if (this.basic) return this.basic.update(this.listed.map(r => r.row), message => this.host.push(message));
+    const rows = this.listed.slice(-this.limit).map(({ row }) => row);
+    // 并发子任务可能让多轮跨过同一个分页边界，按实际归属逐一标明。
+    if (rows.length < this.listed.length) {
+      const hidden = new Set(this.listed.slice(0, -this.limit).map(item => item.row.turn?.key));
+      rows.forEach((row, i) => {
+        if (row.turn && hidden.has(row.turn.key)) rows[i] = { ...row, partialTurn: true };
+      });
+    }
     const message: ToPage = {
-      type: "list", rows: this.listed.slice(-this.limit).map(({ row }) => row), total: this.listed.length,
+      type: "list", rows, total: this.listed.length,
       sources: [...this.sources.values()].map(source => source.row), remoteRuns: this.remoteRuns,
     };
     const content = JSON.stringify(message);
     if (content === this.sent) return;
     // 新增轮次和摘要后，长列表可能超过 1 MiB 的单帧上限。
     let start = 0;
-    while (message.rows.length - start > LIST_CHUNK) {
-      await this.host.push({ ...message, rows: message.rows.slice(start, start + LIST_CHUNK), more: true });
-      start += LIST_CHUNK;
+    const base = Buffer.byteLength(JSON.stringify({ ...message, rows: [] }));
+    let bytes = base;
+    for (const [i, row] of rows.entries()) {
+      const size = Buffer.byteLength(JSON.stringify(row)) + 1;
+      if (i > start && (i - start >= LIST_CHUNK || bytes + size > 950_000)) {
+        await this.host.push({ ...message, rows: rows.slice(start, i), more: true });
+        start = i;
+        bytes = base;
+      }
+      bytes += size;
     }
-    await this.host.push({ ...message, rows: message.rows.slice(start) });
+    await this.host.push({ ...message, rows: rows.slice(start) });
     this.sent = content;
   }
 
   async receive(message: ToProcess) {
+    if (this.basic) {
+      if (message.type === "list") this.basic.limit = Math.max(this.basic.limit, Math.min(2000, message.limit));
+      else if (message.type === "expand") this.basic.expand(message.key, message.open);
+      else return;
+      await this.updating;
+      return this.sendList();
+    }
+    if (message.type === "expand") return;
     if (message.type === "list") {
       this.limit = Math.max(this.limit, message.limit);
       await this.updating;
@@ -185,6 +225,10 @@ export class Panel {
     else if (!this.target(target)) await this.update(1);
     const item = this.target(target);
     if (!item) return null;
+    return this.reveal(item);
+  }
+
+  private async reveal(item: Listed) {
     const needed = this.listed.length - this.listed.indexOf(item);
     if (needed > this.limit) {
       this.limit = needed;
@@ -199,10 +243,15 @@ export class Panel {
     return listed;
   }
 
-  private async answer(message: Exclude<ToProcess, { type: "list" }>): Promise<ToPage> {
+  private async answer(message: Exclude<ToProcess, { type: "list" | "expand" }>): Promise<ToPage> {
     const { id } = message;
     switch (message.type) {
       case "locate": return { type: "located", id, key: await this.locate(message.target) };
+      case "reveal": return { type: "located", id, key: await this.reveal(this.lookup(message.key)) };
+      case "diff": {
+        const { entry, previous } = this.lookup(message.key);
+        return { type: "diff", id, ...await differences(entry, previous) };
+      }
       case "detail": {
         const { row, entry, previous } = this.lookup(message.key);
         const parts = entry.parts();
@@ -224,7 +273,7 @@ export class Panel {
         for await (const { text } of contents([item])) return slice(id, text, message.from);
         return slice(id, "", 0);
       }
-      case "search": return this.search(id, this.lookup(message.key).entry, message.query.toLowerCase());
+      case "search": return this.search(id, message.all ? this.listed : [this.lookup(message.key)], message.query.toLowerCase(), message.all);
       case "lines": {
         const { items, total } = await this.source(message.source).lines(message.file, message.from, PAGE);
         return { type: "lines", id, items, from: message.from, total };
@@ -237,24 +286,46 @@ export class Panel {
     return [...this.sources.values()][index]!;
   }
 
-  private async search(id: number, entry: Entry, query: string): Promise<ToPage> {
+  private async search(id: number, entries: Listed[], query: string, all = false): Promise<ToPage> {
+    this.searchId = id;
     const matches: Match[] = [];
-    const parts = entry.parts();
-    for (const section of SECTIONS) {
-      // 原始行和前面几段是同样的内容。
-      if (section === "raw") continue;
-      const { items } = parts[section];
-      const found: Match[] = [];
-      for await (const { index, text } of contents(items)) {
+    // 历史会反复带上前面的回复。同一个条目只读一次，搜索结果归首次出现的请求。
+    const seen = new Set<Item>();
+    const locations: { section: Section; index: number; row: RequestRow; number: number }[] = [];
+    const items: Item[] = [];
+    const scan = async () => {
+      const found: { order: number; match: Match }[] = [];
+      for await (const { index: order, text } of contents(items)) {
+        if (this.closed || this.searchId !== id) break;
         const at = text.toLowerCase().indexOf(query);
-        const item = items[index]!;
+        const item = items[order]!;
         if (at < 0 && !item.name?.toLowerCase().includes(query)) continue;
         const start = Math.max(0, at - 40);
-        const snippet = at < 0 ? item.preview : text.slice(start, at + query.length + 100).replace(/\s+/g, " ");
-        found.push({ section, index, item: rowOf(item), snippet });
+        const snippet = at < 0 ? item.preview : text.slice(start, at + Math.min(200, query.length) + 100).replace(/\s+/g, " ");
+        const { section, index, row, number } = locations[order]!;
+        found.push({ order, match: { section, index, item: rowOf(item), snippet, ...(all && { key: row.key, at: row.at, number }) } });
       }
-      matches.push(...found.sort((a, b) => a.index - b.index));
+      matches.push(...found.sort((a, b) => a.order - b.order).map(result => result.match));
+      items.length = locations.length = 0;
+    };
+    requests: for (const [number, { row, entry }] of entries.entries()) {
+      if (this.closed || this.searchId !== id) break;
+      const parts = entry.parts();
+      for (const section of SECTIONS) {
+        if (section === "raw") continue;
+        for (const [index, item] of parts[section].items.entries()) {
+          if (!item.ref || all && seen.has(item)) continue;
+          seen.add(item);
+          locations.push({ section, index, row, number: number + 1 });
+          items.push(item);
+          if (items.length === MATCHES) {
+            await scan();
+            if (matches.length > MATCHES || this.searchId !== id || this.closed) break requests;
+          }
+        }
+      }
     }
+    if (items.length && this.searchId === id && !this.closed) await scan();
     return { type: "found", id, matches: matches.slice(0, MATCHES), more: matches.length > MATCHES };
   }
 }

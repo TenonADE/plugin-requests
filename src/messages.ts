@@ -1,5 +1,6 @@
 // 网页和插件进程之间的消息。网页只用请求 ID、段落和序号指明要看什么，不传路径。
 
+import { generationMs } from "@tenonade/protocol/usage";
 import type { PluginRequestLink } from "@tenonade/protocol";
 
 export type Harness = "claude" | "codex" | "pi" | "agy" | "grok";
@@ -27,7 +28,11 @@ export interface RequestRow {
   ms?: number;
   firstTokenMs?: number;
   /** source 表示不是用户说的话，而是后台任务或委派结束后自动继续的一轮。 */
-  turn?: { key: string; title?: string; source?: TurnSource };
+  turn?: { key: string; title?: string; source?: TurnSource; startedAt?: number; endedAt?: number; status?: string };
+  child?: { key: string; title?: string; turnId?: string; startedAt?: number; endedAt?: number };
+  intervals?: Interval[];
+  /** 当前列表只加载了本轮的一部分请求。 */
+  partialTurn?: true;
   /** 有调用时给去重后的工具名、第一项的说明和调用次数，否则给回复开头。 */
   action?: { tools: string[]; label?: string; count?: number } | { reply: string };
   cacheMiss?: true;
@@ -37,6 +42,7 @@ export interface RequestRow {
   input?: number;
   cacheRead?: number;
   cacheWrite?: number;
+  costUsd?: number;
   output?: number;
   /** harness 只给出了这几次请求的合计。 */
   calls?: number;
@@ -54,8 +60,8 @@ export function speed(value: RequestRow | readonly RequestRow[]): number | undef
   for (const row of single ? [value] : value) {
     if ((!single && row.subagent) || row.approximate || (row.calls ?? 1) > 1 ||
         row.ms === undefined || row.firstTokenMs === undefined || !row.output) continue;
-    const generation = row.ms - row.firstTokenMs;
-    if (generation < 500) continue;
+    const generation = generationMs({ durationMs: row.ms, firstTokenMs: row.firstTokenMs, outputTokens: row.output });
+    if (!generation) continue;
     tokens += row.output;
     elapsed += generation;
   }
@@ -93,29 +99,52 @@ export interface SourceRow {
   files: { name: string; size: number; lines: number; bad: number; from?: number; to?: number; subagent?: true }[];
 }
 
+export interface Interval { start: number; end: number; kind: "tool" | "approval" }
+export interface Group { key: string; rows: RequestRow[]; turn?: RequestRow["turn"] }
+interface Totals { costUsd?: number; count: number; input?: number; output?: number; partial: boolean; hit?: number }
+export interface TurnSummary extends Totals {
+  key: string; title?: string; source?: TurnSource; state?: string; at?: number; ms?: number;
+  first?: number; speed?: number; failed: number; misses: number; open: boolean; subagent: boolean;
+  points: number[]; lanes: (Totals & { child?: number; title?: string; ms?: number })[];
+}
+export interface BasicRow {
+  ms?: number; first?: number; speed?: number; input?: number; output?: number;
+  state: RequestRow["state"]; cacheMiss?: true; compact?: true; child?: number; model?: string;
+  tool?: string; reply?: boolean; calls?: number;
+}
+export type BasicMessage =
+  | { type: "summary"; keys?: string[]; total: number; updated: TurnSummary[] }
+  | { type: "steps"; key: string; start: number; rows: BasicRow[] };
+
 export type ToProcess =
+  | { type: "expand"; key: string; open: boolean }
   | { type: "list"; limit: number }
   | { type: "locate"; id: number; target: PluginRequestLink }
-  /** brief 只要回复和新增的历史，手机用。 */
+  | { type: "reveal"; id: number; key: string }
+  | { type: "diff"; id: number; key: string }
+  /** 兼容只请求回复和新增历史的旧客户端。 */
   | { type: "detail"; id: number; key: string; brief?: true }
   | { type: "items"; id: number; key: string; section: Section; from: number }
   | { type: "text"; id: number; key: string; section: Section; index: number; from: number }
-  | { type: "search"; id: number; key: string; query: string }
+  | { type: "search"; id: number; key: string; query: string; all?: boolean }
   | { type: "lines"; id: number; source: number; file: number; from: number }
   | { type: "line"; id: number; source: number; file: number; line: number; from: number };
 
-export interface Match { section: Section; index: number; item: ItemRow; snippet: string }
+export interface Match { section: Section; index: number; item: ItemRow; snippet: string; key?: string; at?: number; number?: number }
+export interface Difference { section: keyof Changes; path: string; before?: string; after?: string }
 
 export type Reply =
   | { type: "located"; id: number; key: string | null }
   | { type: "detail"; id: number; row: RequestRow; sections: SectionPage[]; added: Added; changes: Changes }
   | { type: "items"; id: number; page: SectionPage }
   | { type: "text"; id: number; text: string; total: number }
+  | { type: "diff"; id: number; items: Difference[]; more: boolean }
   | { type: "found"; id: number; matches: Match[]; more: boolean }
   | { type: "lines"; id: number; items: ItemRow[]; from: number; total: number }
   | { type: "failed"; id: number };
 
 export type ToPage =
+  | BasicMessage
   | { type: "remote" }
   | { type: "reading" }
   /** 从旧到新，只含最近的 limit 条。more 表示还有下一帧，合并后再展示。remoteRuns 是在别的电脑上运行的段数。 */

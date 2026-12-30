@@ -1,27 +1,15 @@
 // 请求列表：一轮一行，从旧到新，点开看这一轮的每次请求。
-import { speed, type Harness, type RequestRow, type TurnSource } from "../messages.ts";
+import { speed, type Group, type Harness, type RequestRow, type TurnSource } from "../messages.ts";
 import { h, icon } from "./dom.ts";
 import { tags } from "./stats.ts";
-import { clock, day, duration, harnessNames, minute, percent, plain, rate, t, tokens, toolNames, type TextKey } from "./text.ts";
+import { clock, day, duration, harnessNames, minute, plain, rate, t, tokens, toolNames, type TextKey } from "./text.ts";
 
-export interface Group { key: string; rows: RequestRow[]; turn?: RequestRow["turn"] }
+import { countOf, elapsed, groupsOf, input, lanes, latency, sized, summarize } from "../metrics.ts";
+import { laneLabel, laneUsage, metrics, trend } from "./overview.ts";
+import { jumps, timeline } from "./timeline.ts";
+export { groupsOf };
 
 const SOURCES: Record<TurnSource, TextKey> = { taskDone: "taskDone", taskFailed: "taskFailed", receipt: "receipt", approval: "approval", event: "continued" };
-
-/** 没有轮次的请求各自成一组。 */
-export function groupsOf(rows: RequestRow[]) {
-  const groups = new Map<string, Group>();
-  for (const row of rows) {
-    const key = row.turn?.key ?? row.key;
-    const group = groups.get(key);
-    if (!group) groups.set(key, { key, rows: [row], turn: row.turn });
-    else {
-      group.rows.push(row);
-      if (!group.turn?.title && row.turn?.title) group.turn = row.turn;
-    }
-  }
-  return [...groups.values()];
-}
 
 /** 组内多数请求用的模型，不用逐行写出。 */
 function commonModel(group: RequestRow[]) {
@@ -38,10 +26,8 @@ export function titleOf({ action, model }: RequestRow) {
   return "tools" in action ? action.label ?? toolNames(action.tools) : plain(action.reply);
 }
 
-const input = (row: RequestRow) => (row.input ?? 0) + (row.cacheRead ?? 0) + (row.cacheWrite ?? 0);
 /** 主线请求才占用对话的上下文。按整轮合计的不是某一次的大小。 */
 const mainline = (rows: RequestRow[]) => rows.filter(row => !row.subagent && !row.compact);
-const sized = (rows: RequestRow[]) => mainline(rows).filter(row => row.input !== undefined && (row.calls ?? 1) === 1);
 /** 键的开头是原生会话的序号。 */
 const source = (row: RequestRow) => row.key.split(":", 1)[0];
 
@@ -66,12 +52,6 @@ export function splitsOf(groups: Group[]) {
   return splits;
 }
 
-/** 从第一次请求发出到最后一次回复结束。 */
-function elapsed(rows: RequestRow[]) {
-  if (rows.some(({ at, ms, state }) => at === undefined || ms === undefined && state !== "failed")) return;
-  return Math.max(...rows.map(({ at, ms = 0 }) => at! + ms)) - Math.min(...rows.map(({ at }) => at!));
-}
-
 /** 收起时也要看到的异常和进行中。 */
 function alerts(rows: RequestRow[]) {
   const missed = rows.filter(({ cacheMiss }) => cacheMiss).length;
@@ -79,48 +59,39 @@ function alerts(rows: RequestRow[]) {
   return [
     missed > 0 && h("span", { class: "tag miss" }, () => t("misses", missed)),
     failed > 0 && h("span", { class: "tag error" }, () => t("failures", failed)),
-    rows.at(-1)!.state === "open" && h("span", { class: "tag running" }, () => t("stateOpen")),
+    rows.some(row => row.state === "open") && h("span", { class: "tag running" }, () => t("stateOpen")),
   ].filter(tag => !!tag);
 }
 
 function headElement({ rows, turn }: Group, partial: boolean) {
   const { title, source } = turn!;
   const value = speed(rows);
-  const total = partial ? undefined : elapsed(rows);
+  const total = partial ? undefined : elapsed(rows, turn);
   const found = alerts(rows);
-  const at = rows[0]!.at;
-  const name = () => source ? [t(SOURCES[source]), title].filter(Boolean).join(t("colon")) : title ?? t("turn");
+  const at = turn?.startedAt ?? rows[0]!.at;
+  const childCount = new Set(rows.filter(row => row.subagent).map(row => row.child?.key ?? "child")).size;
+  const name = () => {
+    const prefix = rows.every(r => r.subagent) ? t("subagent") : source ? t(SOURCES[source]) : undefined;
+    return [prefix, title].filter(Boolean).join(t("colon")) || t("turnUnnamed");
+  };
   return h("button", { class: source ? "group-head auto" : "group-head", type: "button", title: name }, icon("chevron"),
     h("span", { class: "group-title" }, name), h("span", { class: "took" }, total !== undefined && (() => duration(total))),
     (!source || partial || found.length > 0) && h("span", { class: "meta" }, h("span", {}, () => [
-      ...(at === undefined ? [] : [minute(at)]), t(partial ? "loaded" : "count", rows.length), ...(value === undefined ? [] : [rate(value)]),
-    ].join(" · ")), ...found));
-}
-
-function summary(rows: RequestRow[]) {
-  const outputs = rows.flatMap(({ output }) => output ?? []);
-  const main = sized(rows);
-  const cached = main.filter(({ cacheRead }) => cacheRead !== undefined);
-  const total = cached.reduce((sum, row) => sum + input(row), 0);
-  const first = main[0], last = main.at(-1);
-  const cell = (name: TextKey, value: string) => h("div", {}, h("span", {}, () => t(name)), h("b", {}, value));
-  const cells = [
-    outputs.length > 0 && cell("outputTokens", tokens(outputs.reduce((sum, output) => sum + output, 0))),
-    total > 0 && cell("hitRate", percent(cached.reduce((sum, row) => sum + row.cacheRead!, 0) / total)),
-    first && cell("context", first === last ? tokens(input(first)) : `${tokens(input(first))} → ${tokens(input(last!))}`),
-  ].filter(cell => !!cell);
-  return cells.length > 0 && h("div", { class: "summary" }, ...cells);
+      ...(at === undefined ? [] : [minute(at)]), t(partial ? "loaded" : "count", countOf(rows)), ...(childCount && rows.some(r => !r.subagent) ? [t("threadCount", childCount)] : []),
+    ].join(" · ")), value !== undefined && h("span", { class: "collapsed-rate" }, () => rate(value)), ...found));
 }
 
 function rowElement(row: RequestRow, common: string | undefined) {
   const { action, model, ms, at } = row;
   const value = speed(row);
+  const first = latency(row);
   const count = action && "tools" in action ? action.count ?? 1 : 1;
   const title = () => titleOf(row);
   return h("button", { class: "row", type: "button", title: () => `${at === undefined ? "" : clock(at) + "  "}${title()}` },
     h("span", { class: "what" }, ...tags(row), h("span", { class: "label" }, () => (action && "reply" in action ? t("reply") + t("colon") : "") + title()),
       count > 1 && h("span", { class: "more" }, () => t("steps", count)),
       action && model && model !== common && h("span", { class: "more model" }, model)),
+    h("span", { class: "wait-time" }, first !== undefined && duration(first)),
     h("span", { class: "rate" }, value !== undefined && String(value < 10 ? Math.round(value * 10) / 10 : Math.round(value))),
     h("span", { class: "took" }, ms !== undefined && (() => duration(ms))));
 }
@@ -132,6 +103,8 @@ export class RequestList {
   /** 请求所在的轮次。 */
   private readonly owners = new Map<string, string>();
   private readonly opened = new Set<string>();
+  private readonly unfolded = new Set<string>();
+  private readonly timelines = new Set<string>();
   /** 最近一次自动展开的轮次。 */
   private latest?: string;
   /** 停在最下面，跟着新内容走。打开时就是。 */
@@ -209,27 +182,55 @@ export class RequestList {
       // 跨过零点的一轮在里面另写日期，收起时不影响下一轮。
       const within = dates();
       within(group.rows[0]!);
+      const info = summarize(group);
       if (group.turn) {
-        const head = headElement(group, more && group.rows.includes(requests[0]!));
+        const partial = more && !!group.rows[0]?.partialTurn;
+        const head = headElement(group, partial);
         head.addEventListener("click", () => {
           if (!opened.delete(group.key)) opened.add(group.key);
           this.fold(group.key);
           this.settle();
         });
         heads.set(group.key, head);
-        const total = summary(group.rows);
-        const timed = group.rows.some(row => speed(row) !== undefined);
-        body.classList.toggle("untimed", !timed);
-        body.append(...(total ? [total] : []), h("div", { class: "columns", "aria-hidden": "true" }, h("span", {}, () => t("request")),
-          h("span", {}, timed && (() => t("speedUnit"))), h("span", {}, () => t("took"))));
+        if (partial) info.partial = true;
+        const measure = metrics(info);
+        const samples = sized(group.rows);
+        const chart = trend(samples.map(input), i => this.choose(samples[i]!.key));
+        const chartTime = timeline(group, this.choose, this.timelines);
+        const quick = jumps(group.rows, this.choose);
+        for (const child of [measure, chart, chartTime, quick]) if (child) body.append(child);
         list.append(head);
       }
-      for (const row of group.rows) {
-        const button = rowElement(row, common);
-        button.addEventListener("click", () => this.choose(row.key));
-        rows.set(row.key, button);
-        owners.set(row.key, group.key);
-        body.append(...within(row), button);
+      const sets = lanes(group.rows);
+      const breakdown = info.lanes;
+      for (const [i, groupRows] of sets.entries()) {
+        let container: HTMLElement = body;
+        const lane = breakdown[i];
+        if (lane) {
+          const summary = h("summary", {}, icon("chevron"), h("div", {}, laneLabel(lane), laneUsage(lane)));
+          const section = h("details", { class: "lane" }, summary);
+          const laneId = group.key + "/" + (groupRows[0]!.child?.key ?? "main");
+          section.open = this.unfolded.has(laneId);
+          section.ontoggle = () => {
+            if (!section.isConnected) return;
+            if (section.open) this.unfolded.add(laneId);
+            else this.unfolded.delete(laneId);
+          };
+          container = section;
+          body.append(section);
+        }
+        const timed = groupRows.some(row => speed(row) !== undefined || latency(row) !== undefined);
+        const table = h("div", { class: timed ? "request-rows" : "request-rows untimed" });
+        if (group.turn) table.append(h("div", { class: "columns", "aria-hidden": "true" },
+          h("span", {}, () => t("request")), h("span", {}, () => t("latency")), h("span", {}, () => t("speedUnit")), h("span", {}, () => t("took"))));
+        container.append(table);
+        for (const row of groupRows) {
+          const button = rowElement(row, common);
+          button.addEventListener("click", () => this.choose(row.key));
+          rows.set(row.key, button);
+          owners.set(row.key, group.key);
+          table.append(...within(row), button);
+        }
       }
       list.append(body);
       if (group.turn) this.fold(group.key, body);
@@ -255,6 +256,8 @@ export class RequestList {
       this.opened.add(owner);
       this.fold(owner);
     }
+    const lane = key && this.rows.get(key)?.closest("details");
+    if (lane) lane.open = true;
     for (const [other, row] of this.rows) row.setAttribute("aria-current", String(other === key));
   }
 

@@ -19,8 +19,8 @@ const button = (name: "back" | "left" | "right", label: TextKey) =>
 const back = button("back", "back");
 const earlier = button("left", "earlierRequest");
 const later = button("right", "laterRequest");
-const detail = new Detail();
-const tools = h("div", { class: "tools", hidden: "" }, earlier, later, ...(window.briefRequests ? [] : [detail.find]));
+const detail = new Detail(key => { if (select(key)) list.reveal("center"); });
+const tools = h("div", { class: "tools", hidden: "" }, earlier, later, detail.find);
 const nav = h("nav", {}, list.element, foot);
 let current: List | undefined;
 let pending: RequestRow[] = [];
@@ -51,10 +51,10 @@ function show(view: "list" | "detail") {
 
 function title(row: RequestRow) {
   const { at, model } = row;
-  const { rows, total } = current!;
+  const { rows } = current!;
   const group = row.turn && groupsOf(rows).find(({ key }) => key === row.turn!.key)!.rows;
   // 更早的还没加载时，不知道是这一轮的第几次。
-  const known = group && (rows.length === total || !group.includes(rows[0]!));
+  const known = group && !row.partialTurn;
   heading.replaceChildren(h("div", { class: "when", title: () => titleOf(row) }, () => titleOf(row)), h("div", { class: "name" }, () => [
     ...(known ? [t("place", `${group.indexOf(row) + 1}/${group.length}`)] : []), at === undefined ? t("noTime") : `${day(at)} ${clock(at)}`, model ?? t("unknownModel"),
   ].join(" · ")));
@@ -155,7 +155,7 @@ function render() {
     shelf.hidden = !records;
     toggle.setAttribute("aria-expanded", String(records));
   });
-  foot.replaceChildren(...(total && remoteRuns ? [h("p", {}, () => t("someRemote"))] : []), ...(files.length && !window.briefRequests ? [toggle, shelf] : []));
+  foot.replaceChildren(...(total && remoteRuns ? [h("p", {}, () => t("someRemote"))] : []), ...(files.length ? [toggle, shelf] : []));
 }
 
 const span = (from: number, to = from) =>
@@ -172,6 +172,7 @@ later.addEventListener("click", () => step(1));
 
 panel.onMessage(payload => {
   const message = payload as object as ToPage;
+  if (message.type === "summary" || message.type === "steps") return;
   if (message.type === "remote" || message.type === "reading") {
     status = message.type;
     return render();

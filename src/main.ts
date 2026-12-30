@@ -40,9 +40,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       write({ jsonrpc: "2.0", id: message.id, result: null });
       break;
     case "panel.open": {
-      const { streamId, context } = message.params;
+      const { streamId, context, state } = message.params;
       write({ jsonrpc: "2.0", id: message.id, result: null });
-      panels.set(streamId, new Panel(host(streamId), context));
+      panels.set(streamId, new Panel(host(streamId), context, !!state && typeof state === "object" && !Array.isArray(state) && state.basic === true));
       break;
     }
     case "panel.message": {

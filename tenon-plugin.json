@@ -5,7 +5,7 @@
     "zh": "查看当前对话每次发给模型的内容，读取 Agent 自己在本机的记录，只读。",
     "en": "See what each request in the current chat sent to the model, read from the agent's own records on this computer. Read-only."
   },
-  "version": "0.1.0",
+  "version": "0.2.0",
   "api": 1,
   "entry": "dist/main.mjs",
   "activation": "onDemand",

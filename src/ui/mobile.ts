@@ -1,117 +1,137 @@
-// 每个通道配一份页面。宿主固定对话和插件，只接收本地打包的页面发出的消息。
-import type { PluginRequestLink } from "@tenonade/protocol";
-import type { JsonValue, PanelEnvironment, PanelFromPage, PanelToPage, TenonPanel } from "@tenonade/protocol/panel";
-import type { ToPage } from "../messages.ts";
+// 手机上的请求面板仅接收轮次概览和选中的操作记录，不加载桌面详情页。
+import type { PanelEnvironment, PanelToPage } from "@tenonade/protocol/panel";
+import type { BasicMessage, BasicRow, ToPage, TurnSummary } from "../messages.ts";
+import { h, icon } from "./dom.ts";
+import { laneLabel, laneUsage, metrics, trend } from "./overview.ts";
+import { day, duration, minute, rate, t, tokens, toolName } from "./text.ts";
 
-type Init = { type: "init"; environment: PanelEnvironment; target?: PluginRequestLink; state?: { selected: string; limit: number } };
-type Incoming = PanelToPage | Init | { type: "back" };
-
+type Incoming = PanelToPage | { type: "init"; environment: PanelEnvironment } | { type: "back" };
 declare global {
   interface Window {
     TenonPanel?: { postMessage(message: string): void };
     panelReceive(message: Incoming): void;
-    copyRequestText?(text: Promise<string>): Promise<void>;
-    /** 手机只看“这次请求”，完整内容和原始记录留给电脑。 */
-    briefRequests?: true;
   }
 }
-
-function post(message: PanelFromPage | { type: "loaded" | "ready" | "close" | "failed" } | { type: "copy"; text: string; id: number }) {
+function post(message: object) {
   const data = JSON.stringify(message);
   if (window.TenonPanel) window.TenonPanel.postMessage(data);
   else window.parent.postMessage(data, "*");
 }
 
-let environment: PanelEnvironment;
-let onEnvironment: Parameters<TenonPanel["onEnvironment"]>[0];
-let onMessage: Parameters<TenonPanel["onMessage"]>[0];
-let onOpen: Parameters<TenonPanel["onOpen"]>[0];
-let direct = false;
-let located: string | null = null;
-let firstRead: number;
-let locating = false;
-let limit = 0;
-let count = 0;
-let nextId = 0;
-const waiting = new Map<number, { resolve(): void; reject(): void }>();
+let seq = 0;
+const send = (payload: object) => post({ type: "send", payload, id: ++seq });
+const list = h("div", { class: "list" });
+const summaries = new Map<string, TurnSummary>();
+const expanded = new Map<string, BasicRow[]>();
+let keys: string[] = [];
+let total = 0;
+let timer = 0;
+let first = true;
 
-function send(message: { type: "send"; payload: JsonValue } | { type: "copy"; text: string }) {
-  const id = ++nextId;
-  return new Promise<void>((resolve, reject) => {
-    waiting.set(id, { resolve, reject });
-    post({ ...message, id });
-  });
-}
-
-function apply(env: PanelEnvironment) {
-  environment = env;
+function env(environment: PanelEnvironment) {
   const root = document.documentElement;
-  root.lang = env.locale;
-  root.style.colorScheme = env.appearance;
-  for (const [key, value] of Object.entries(env.theme)) root.style.setProperty(key, value);
-  onEnvironment?.(env);
+  root.lang = environment.locale;
+  root.style.colorScheme = environment.appearance;
+  for (const [key, value] of Object.entries(environment.theme)) root.style.setProperty(key, value);
 }
 
-async function install({ environment: env, target, state }: Init) {
-  if (window.tenonPanel) return;
-  apply(env);
-  direct = !!target;
-  window.briefRequests = true;
-  window.copyRequestText = async text => send({ type: "copy", text: await text });
-  window.tenonPanel = {
-    ready: Promise.resolve({ context: {}, state }),
-    get environment() { return environment; },
-    send: payload => send({ type: "send", payload }),
-    onMessage(listener) { onMessage = listener; },
-    onEnvironment(listener) { onEnvironment = listener; },
-    onOpen(listener) { onOpen = listener; },
-    update({ state }) {
-      // 直接进入的那次在重连后重新按用量定位，其他选择沿用面板的行标识。
-      const { selected } = state as { selected: string };
-      post({ type: "update", change: { state: selected === located ? null : { selected, limit } } });
-    },
-    open() {},
-  };
-  await import("./panel.ts");
-  // 电脑接受了打开，但插件没有给出首批数据或定位结果时，也能重试。
-  locating = !!target && !state;
-  firstRead = window.setTimeout(() => post({ type: "failed" }), 60_000);
-  post({ type: "ready" });
-  if (state) await send({ type: "send", payload: { type: "list", limit: state.limit } });
-  else if (target) onOpen(target);
+function step(row: BasicRow, index: number) {
+  const title = row.compact ? t("compact") : row.tool ? toolName(row.tool) : row.reply ? t("reply") : row.model ?? t("request");
+  const metrics = [
+    row.calls ? t("calls", row.calls) : "", row.first === undefined ? "" : t("waiting", duration(row.first)), row.speed === undefined ? "" : rate(row.speed),
+    row.input === undefined ? "" : t("input") + " " + tokens(row.input), row.output === undefined ? "" : t("outputTokens") + " " + tokens(row.output),
+    row.state === "failed" ? t("stateFailed") : row.state === "open" ? t("stateOpen") : "", row.cacheMiss ? t("cacheMiss") : "",
+  ].filter(Boolean);
+  return h("div", { class: "basic-step" },
+    h("div", {}, h("span", {}, "#" + (index + 1) + " · " + (row.child ? t("agent") + " " + row.child + " · " : "") + title),
+      h("span", { class: "took" }, row.ms === undefined ? "" : duration(row.ms))),
+    h("span", { class: "meta" }, metrics.join(" · ")));
+}
+
+function render() {
+  const anchor = [...list.querySelectorAll<HTMLElement>("[data-key]")].find(el => el.getBoundingClientRect().bottom > 0);
+  const offset = anchor?.getBoundingClientRect().top ?? 0;
+  const nodes: HTMLElement[] = [];
+  if (keys.length < total) {
+    const earlier = h("button", { class: "link" }, t("older"));
+    earlier.onclick = () => send({ type: "list", limit: Math.min(2000, keys.length + 20) });
+    nodes.push(earlier);
+  }
+  let date = "";
+  for (const key of keys) {
+    const item = summaries.get(key);
+    if (!item) continue;
+    if (item.at !== undefined && date !== day(item.at)) {
+      date = day(item.at);
+      nodes.push(h("div", { class: "date" }, date));
+    }
+    const steps = expanded.get(key);
+    const title = item.subagent ? t("agent") : item.source ? t("continued") : item.title || t("turnUnnamed");
+    const head = h("button", { class: "group-head", type: "button", "aria-expanded": String(!!steps) },
+      icon("chevron"), h("span", { class: "group-title" }, title),
+      h("span", { class: "took" }, item.ms !== undefined ? duration(item.ms) : ""),
+      h("span", { class: "meta" }, [
+        item.at === undefined ? "" : minute(item.at), t("count", item.count),
+        item.failed ? t("failures", item.failed) : "", item.misses ? t("misses", item.misses) : "",
+        item.open || item.state === "running" ? t("stateOpen") : "",
+      ].filter(Boolean).join(" · ")));
+    head.onclick = () => {
+      if (steps) expanded.delete(key);
+      else expanded.set(key, []);
+      send({ type: "expand", key, open: !steps });
+      render();
+    };
+    nodes.push(h("div", { class: "basic-turn", "data-key": key }, head,
+      h("div", { class: "group-body" }, metrics(item),
+        ...item.lanes.map(lane => h("div", { class: "lane" }, laneLabel(lane), laneUsage(lane))),
+        trend(item.points),
+        steps && h("div", { class: "basic-steps" }, ...(steps.length ? steps.map(step) : [h("p", { class: "meta" }, t("reading"))])))));
+  }
+  list.replaceChildren(...(nodes.length ? nodes : [h("div", { class: "note" }, t("empty"))]));
+  if (first && nodes.length) {
+    const last = list.lastElementChild as HTMLElement;
+    list.scrollTop = Math.min(last.offsetTop, list.scrollHeight - list.clientHeight);
+    first = false;
+  } else if (anchor) {
+    const next = nodes.find(node => node.dataset.key === anchor.dataset.key);
+    if (next) list.scrollTop += next.getBoundingClientRect().top - offset;
+  }
+}
+
+function update(data: BasicMessage) {
+  if (data.type === "summary") {
+    if (data.keys) {
+      keys = data.keys;
+      const kept = new Set(keys);
+      for (const key of summaries.keys()) if (!kept.has(key)) { summaries.delete(key); expanded.delete(key); }
+    }
+    total = Math.min(2000, data.total);
+    for (const row of data.updated) summaries.set(row.key, row);
+  } else {
+    const current = expanded.get(data.key);
+    if (current) expanded.set(data.key, current.slice(0, data.start).concat(data.rows));
+  }
+  render();
 }
 
 window.panelReceive = message => {
   switch (message.type) {
-    case "init": return void install(message).catch(() => post({ type: "failed" }));
-    case "environment": return apply(message.environment);
-    case "back":
-      if (direct || document.body.dataset.view !== "detail" || getComputedStyle(document.querySelector("nav")!).visibility === "visible") {
-        return post({ type: "close" });
-      }
-      document.querySelector<HTMLButtonElement>(".back")!.click();
-      post({ type: "update", change: { state: null } });
+    case "init":
+      env(message.environment);
+      document.body.append(h("nav", {}, list));
+      list.append(h("div", { class: "note" }, t("reading")));
+      timer = window.setTimeout(() => post({ type: "failed" }), 60_000);
+      post({ type: "ready" });
       break;
-    case "sent": {
-      const pending = waiting.get(message.id);
-      waiting.delete(message.id);
-      if (message.error) pending?.reject();
-      else pending?.resolve();
-      break;
-    }
+    case "environment": env(message.environment); render(); break;
+    case "back": post({ type: "close" }); break;
+    case "sent": if (message.error) post({ type: "failed" }); break;
     case "message": {
       const data = message.payload as object as ToPage;
-      if (data.type === "located") located = data.key;
-      if (data.type === "remote" || data.type === "failed" || data.type === "located" ||
-          (!locating && data.type === "list" && !data.more)) clearTimeout(firstRead);
-      if (data.type === "list") {
-        count += data.rows.length;
-        if (!data.more) {
-          limit = count;
-          count = 0;
-        }
-      }
-      onMessage(message.payload);
+      if (data.type !== "reading") clearTimeout(timer);
+      if (data.type === "summary" || data.type === "steps") update(data);
+      if (data.type === "remote") list.replaceChildren(h("div", { class: "note" }, t("remote")));
+      if (data.type === "list") return post({ type: "failed" });
       post({ type: "received" });
       break;
     }
