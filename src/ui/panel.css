@@ -73,7 +73,8 @@ header { display: flex; align-items: center; gap: 4px; flex: none; min-height: 4
 .button { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border-radius: var(--tn-radius-md); color: var(--tn-text-secondary); }
 .button:disabled { color: var(--tn-text-disabled); }
 .button:not(:disabled):hover, .button[aria-expanded="true"] { background: var(--tn-surface-hover); color: var(--tn-text-primary); }
-.search { display: flex; flex: none; height: 36px; padding: 0 16px; background: var(--tn-surface-hover); }
+.search { display: flex; flex: none; height: 32px; margin: 8px 12px 0; padding: 0 10px; border-radius: var(--tn-radius-md); background: var(--tn-wall-input, var(--tn-surface-field)); }
+.search:focus-within { outline: 2px solid var(--tn-accent-focus); outline-offset: -2px; }
 .search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--tn-text-primary); }
 .search input::placeholder { color: var(--tn-text-tertiary); }
 
